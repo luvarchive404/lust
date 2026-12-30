@@ -71,7 +71,7 @@ Run the compiler's tests with `cargo test`.
 - [x] Functions, loops and printing
 - [x] Line numbers in errors
 - [ ] Code generation tests
-- [ ] `tide`, the project tool (`tide new`, `tide run`)
+- [ ] `obsc`, the project tool (`obsc new`, `obsc run`)
 - [ ] Strings, input, lists, structs
 - [ ] `pools` memory model
 - [ ] Language specification v0.1
