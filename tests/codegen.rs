@@ -246,3 +246,56 @@ fn a_position_outside_the_list_stops_the_program() {
         assert_eq!(code, 1, "{body}");
     }
 }
+
+#[test]
+fn numbers_become_text() {
+    prints(
+        "text",
+        "lf main()\n pour(\"score: \" + text(5))\n pour(text(0) + text(-42))\n pour(text(-9223372036854775807 - 1))\nend",
+        &["score: 5", "0-42", "-9223372036854775808"],
+    );
+}
+
+#[test]
+fn length_and_characters() {
+    prints(
+        "chars",
+        "lf main()\n keep s = \"a\u{e9}\u{65e5}\u{1f44b}\"\n pour(count(s))\n pour(count(\"\"))\n\
+         each i in 1 to count(s)\n  pour(s[i])\n end\nend",
+        &["4", "0", "a", "\u{e9}", "\u{65e5}", "\u{1f44b}"],
+    );
+}
+
+#[test]
+fn a_position_outside_the_text_stops_the_program() {
+    for (name, body) in [("strzero", "pour(\"ab\"[0])"), ("strpast", "pour(\"ab\"[3])")] {
+        let source = format!("lf main()\n {body}\nend");
+        let (output, code) = run(name, &source);
+        assert_eq!(output.trim_end(), "lust: no item at that position", "{body}");
+        assert_eq!(code, 1, "{body}");
+    }
+}
+
+#[test]
+fn random_stays_in_range() {
+    prints(
+        "random",
+        "lf main()\n shift seen = [false, false, false]\n each i in 1 to 1000\n  keep n = random(-1, 1)\n  seen[n + 2] = true\n end\n\
+         each s in seen\n  pour(s)\n end\n pour(random(7, 7))\nend",
+        &["true", "true", "true", "7"],
+    );
+    let (output, code) = run("badrange", "lf main()\n pour(random(2, 1))\nend");
+    assert_eq!(output.trim_end(), "lust: random needs the lowest number first");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn break_and_continue() {
+    prints(
+        "jumps",
+        "lf main()\n each i in 1 to 9\n  when i == 2\n   continue\n  orwhen i == 4\n   break\n  end\n  pour(i)\n end\n\
+         shift n = 0\n while true\n  n = n + 1\n  when n < 3\n   continue\n  end\n  break\n end\n pour(n)\n\
+         each x in [1, 2, 3]\n  each y in [1, 2, 3]\n   when y == 2\n    break\n   end\n   when x == 2\n    continue\n   end\n   pour(x * 10 + y)\n  end\n end\nend",
+        &["1", "3", "3", "11", "31"],
+    );
+}

@@ -62,6 +62,8 @@ struct Generator {
     most_used: usize,
     most_args: usize,
     exit_label: usize,
+    /// Where `continue` and `break` jump, innermost loop last.
+    loops: Vec<(usize, usize)>,
 }
 
 /// `program` must already have passed `sema::check`.
@@ -83,12 +85,13 @@ pub fn generate(program: &[Function]) -> String {
         most_used: 0,
         most_args: 4,
         exit_label: 0,
+        loops: Vec::new(),
     };
 
     let functions: String = program.iter().map(|f| generator.function(f)).collect();
 
     let mut data = String::new();
-    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number", "lust: no item at that position"];
+    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number", "lust: no item at that position", "lust: random needs the lowest number first"];
     for (i, text) in fixed.iter().enumerate() {
         emit_string(&mut data, &format!("fixed{i}"), text);
     }
@@ -110,9 +113,11 @@ pub fn generate(program: &[Function]) -> String {
          extern ReadConsoleW:PROC\n\
          extern WriteConsoleW:PROC\n\
          extern MultiByteToWideChar:PROC\n\
-         extern WideCharToMultiByte:PROC\n\n\
+         extern WideCharToMultiByte:PROC\n\
+         extern QueryPerformanceCounter:PROC\n\n\
          .data\n\
          newline BYTE 10\n\
+         random_state QWORD 0\n\
          {data}\n\
          .code\n\
          {RUNTIME}\n\
@@ -211,6 +216,12 @@ impl Generator {
         self.scopes.pop();
     }
 
+    fn loop_block(&mut self, body: &[Stmt], next: usize, done: usize) {
+        self.loops.push((next, done));
+        self.block(body);
+        self.loops.pop();
+    }
+
     fn jump_if_false(&mut self, condition: &Expr, target: usize) {
         self.expr(condition);
         self.line("test rax, rax");
@@ -256,7 +267,7 @@ impl Generator {
                 let done = self.label();
                 self.place(top);
                 self.jump_if_false(condition, done);
-                self.block(body);
+                self.loop_block(body, top, done);
                 self.line(&format!("jmp L{top}"));
                 self.place(done);
             }
@@ -277,7 +288,9 @@ impl Generator {
                 self.line(&format!("cmp rax, {}", slot(limit)));
                 self.line(&format!("jg L{done}"));
                 self.place(top);
-                self.block(body);
+                let next = self.label();
+                self.loop_block(body, next, done);
+                self.place(next);
                 // Stop before adding 1, so the largest int can't overflow.
                 self.line(&format!("mov rax, {}", slot(counter)));
                 self.line(&format!("cmp rax, {}", slot(limit)));
@@ -321,11 +334,21 @@ impl Generator {
                 self.line("mov r10, [rcx+16]");
                 self.line("mov rax, [r10+rax*8]");
                 self.line(&format!("mov {}, rax", slot(variable)));
-                self.block(body);
+                let next = self.label();
+                self.loop_block(body, next, done);
+                self.place(next);
                 self.line(&format!("inc {}", slot(position)));
                 self.line(&format!("jmp L{top}"));
                 self.place(done);
                 self.scopes.pop();
+            }
+            StmtKind::Break => {
+                let (_, done) = *self.loops.last().expect("checked by sema");
+                self.line(&format!("jmp L{done}"));
+            }
+            StmtKind::Continue => {
+                let (next, _) = *self.loops.last().expect("checked by sema");
+                self.line(&format!("jmp L{next}"));
             }
             StmtKind::Expr(expr) => {
                 self.expr(expr);
@@ -368,15 +391,23 @@ impl Generator {
             }
             Expr::Index { list, index } => {
                 let before = self.used;
-                let Type::List(item) = self.expr(list) else { unreachable!("checked by sema") };
+                let kind = self.expr(list);
                 let saved = self.keep_rax();
                 self.expr(index);
                 self.line("mov rdx, rax");
                 self.line(&format!("mov rcx, {}", slot(saved)));
-                self.line("call lust_list_at");
-                self.line("mov rax, [rax]");
                 self.used = before;
-                item.ty()
+                match kind {
+                    Type::List(item) => {
+                        self.line("call lust_list_at");
+                        self.line("mov rax, [rax]");
+                        item.ty()
+                    }
+                    _ => {
+                        self.line("call lust_str_at");
+                        Type::Str
+                    }
+                }
             }
             Expr::Int(n) => {
                 self.line(&format!("mov rax, {n}"));
@@ -519,7 +550,20 @@ impl Generator {
             self.line("call lust_list_put");
             return Type::Nothing;
         }
+        if name == "text" {
+            self.line("call lust_text");
+            return Type::Str;
+        }
+        if name == "random" {
+            self.line("call lust_random");
+            return Type::Int;
+        }
         if name == "count" {
+            // A list starts with its item count, a str with its byte count.
+            if kinds[0] == Type::Str {
+                self.line("call lust_str_count");
+                return Type::Int;
+            }
             self.line("mov rax, [rcx]");
             return Type::Int;
         }
@@ -727,6 +771,180 @@ lust_bad_number PROC
     mov ecx, 1
     call ExitProcess
 lust_bad_number ENDP
+
+; rcx = int, gives it as a string
+lust_text PROC
+    sub rsp, 88
+    mov rax, rcx
+    lea r8, [rsp+72]
+    mov r10, 10
+    test rax, rax
+    jns text_digit
+    neg rax
+text_digit:
+    ; unsigned, so the smallest int works too
+    xor edx, edx
+    div r10
+    add dl, 48
+    dec r8
+    mov [r8], dl
+    test rax, rax
+    jnz text_digit
+    test rcx, rcx
+    jns text_make
+    dec r8
+    mov BYTE PTR [r8], 45
+text_make:
+    lea r9, [rsp+72]
+    sub r9, r8
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    lea rcx, [r9+8]
+    call lust_alloc
+    mov r8, [rsp+32]
+    mov r9, [rsp+40]
+    mov [rax], r9
+    xor ecx, ecx
+text_copy:
+    mov dl, [r8+rcx]
+    mov [rax+rcx+8], dl
+    inc rcx
+    cmp rcx, r9
+    jb text_copy
+    add rsp, 88
+    ret
+lust_text ENDP
+
+; rcx = string, gives how many characters it has
+; A UTF-8 character is one first byte plus any number of 10xxxxxx bytes.
+lust_str_count PROC
+    mov r8, [rcx]
+    xor eax, eax
+str_count_next:
+    test r8, r8
+    jz str_count_done
+    mov dl, [rcx+r8+7]
+    and dl, 192
+    cmp dl, 128
+    je str_count_skip
+    inc rax
+str_count_skip:
+    dec r8
+    jmp str_count_next
+str_count_done:
+    ret
+lust_str_count ENDP
+
+; rcx = string, rdx = position counting from 1, gives that character
+; r8 = byte being looked at, r9 = length, r10 = where the character starts
+lust_str_at PROC
+    push rbx
+    push rsi
+    sub rsp, 40
+    mov rbx, rcx
+    cmp rdx, 1
+    jl lust_bad_position
+    mov r9, [rbx]
+    xor r8d, r8d
+str_at_find:
+    cmp r8, r9
+    jae lust_bad_position
+    mov al, [rbx+r8+8]
+    and al, 192
+    cmp al, 128
+    je str_at_next
+    dec rdx
+    jz str_at_found
+str_at_next:
+    inc r8
+    jmp str_at_find
+str_at_found:
+    mov r10, r8
+str_at_end:
+    inc r8
+    cmp r8, r9
+    jae str_at_make
+    mov al, [rbx+r8+8]
+    and al, 192
+    cmp al, 128
+    je str_at_end
+str_at_make:
+    sub r8, r10
+    lea rsi, [rbx+r10+8]
+    mov rbx, r8
+    lea rcx, [r8+8]
+    call lust_alloc
+    mov [rax], rbx
+    xor ecx, ecx
+str_at_copy:
+    mov dl, [rsi+rcx]
+    mov [rax+rcx+8], dl
+    inc rcx
+    cmp rcx, rbx
+    jb str_at_copy
+    add rsp, 40
+    pop rsi
+    pop rbx
+    ret
+lust_str_at ENDP
+
+; rcx = lowest, rdx = highest, gives a number between them, both included
+; The generator is splitmix64, seeded from the clock on first use.
+; Good for games, not for passwords.
+lust_random PROC
+    push rbx
+    push rsi
+    sub rsp, 40
+    mov rbx, rcx
+    mov rsi, rdx
+    cmp rbx, rsi
+    jg lust_bad_range
+    cmp random_state, 0
+    jne random_next
+    lea rcx, [rsp+32]
+    call QueryPerformanceCounter
+    mov rax, [rsp+32]
+    mov random_state, rax
+random_next:
+    mov rax, 9E3779B97F4A7C15h
+    add rax, random_state
+    mov random_state, rax
+    mov rdx, rax
+    shr rdx, 30
+    xor rax, rdx
+    mov rdx, 0BF58476D1CE4E5B9h
+    imul rax, rdx
+    mov rdx, rax
+    shr rdx, 27
+    xor rax, rdx
+    mov rdx, 094D049BB133111EBh
+    imul rax, rdx
+    mov rdx, rax
+    shr rdx, 31
+    xor rax, rdx
+    ; how many numbers are possible, 0 means every int
+    sub rsi, rbx
+    inc rsi
+    jz random_done
+    xor edx, edx
+    div rsi
+    mov rax, rdx
+    add rax, rbx
+random_done:
+    add rsp, 40
+    pop rsi
+    pop rbx
+    ret
+lust_random ENDP
+
+lust_bad_range PROC
+    lea rcx, fixed7
+    and rsp, -16
+    sub rsp, 32
+    call lust_pour_str
+    mov ecx, 1
+    call ExitProcess
+lust_bad_range ENDP
 
 ; rcx = string. Gives the int in rax and rdx = 1, or rdx = 0 if it isn't one.
 ; Spaces around it and a leading minus are fine.

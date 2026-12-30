@@ -25,6 +25,8 @@ pub enum StmtKind {
     Assign { name: String, value: Expr },
     AssignItem { name: String, index: Expr, value: Expr },
     Give(Option<Expr>),
+    Break,
+    Continue,
     When { branches: Vec<Branch>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     Each { name: String, from: Expr, to: Expr, body: Vec<Stmt> },

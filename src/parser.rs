@@ -143,6 +143,14 @@ impl Parser {
                     Ok(StmtKind::Give(Some(self.expr()?)))
                 }
             }
+            TokenKind::Break => {
+                self.advance();
+                Ok(StmtKind::Break)
+            }
+            TokenKind::Continue => {
+                self.advance();
+                Ok(StmtKind::Continue)
+            }
             TokenKind::When => self.when(),
             TokenKind::While => {
                 self.advance();

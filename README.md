@@ -39,6 +39,10 @@ end
 | `[1, 2, 3]` | a list |
 | `put(list, x)` | add to the end of a list |
 | `count(list)` | how many items |
+| `text(number)` | turn an `int` into text |
+| `count(word)` / `word[1]` | how many characters / the first one |
+| `random(1, 6)` | a random `int`, both ends included |
+| `break` / `continue` | leave a loop / skip to its next round |
 | `list[1]` | the first item |
 | `keep` / `shift` | immutable / mutable variable |
 | `when` / `orwhen` / `otherwise` | if / else if / else |

@@ -90,6 +90,8 @@ struct Checker {
     functions: HashMap<String, Signature>,
     scopes: Vec<HashMap<String, Variable>>,
     returns: Type,
+    /// How many loops we are inside.
+    loops: usize,
 }
 
 pub fn check(program: &[Function]) -> Result<(), SemaError> {
@@ -98,6 +100,7 @@ pub fn check(program: &[Function]) -> Result<(), SemaError> {
         functions: HashMap::new(),
         scopes: Vec::new(),
         returns: Type::Nothing,
+        loops: 0,
     };
     checker
         .program(program)
@@ -119,7 +122,7 @@ impl Checker {
                 Some(type_name) => Type::from_name(type_name)?,
                 None => Type::Nothing,
             };
-            if ["pour", "consume", "number", "put", "count"].contains(&name.as_str()) {
+            if ["pour", "consume", "number", "put", "count", "text", "random"].contains(&name.as_str()) {
                 return Err(format!("'{name}' is built in, pick another name"));
             }
             if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
@@ -202,6 +205,14 @@ impl Checker {
         result
     }
 
+    /// Like `block`, but `break` and `continue` are allowed inside.
+    fn loop_block(&mut self, body: &[Stmt]) -> Result<(), String> {
+        self.loops += 1;
+        let result = self.block(body);
+        self.loops -= 1;
+        result
+    }
+
     fn statement(&mut self, statement: &Stmt) -> Result<(), String> {
         self.line = Some(statement.line);
         match &statement.kind {
@@ -238,7 +249,7 @@ impl Checker {
                     other => return Err(format!("'each' needs a list, got {}", other.name())),
                 };
                 self.scopes.push(HashMap::new());
-                let result = self.declare(name, item.ty(), false).and_then(|()| self.block(body));
+                let result = self.declare(name, item.ty(), false).and_then(|()| self.loop_block(body));
                 self.scopes.pop();
                 result
             }
@@ -261,7 +272,7 @@ impl Checker {
             StmtKind::While { condition, body } => {
                 let ty = self.value(condition)?;
                 expect(Type::Bool, ty, "'while'")?;
-                self.block(body)
+                self.loop_block(body)
             }
             StmtKind::Each { name, from, to, body } => {
                 for bound in [from, to] {
@@ -269,10 +280,15 @@ impl Checker {
                     expect(Type::Int, ty, "'each'")?;
                 }
                 self.scopes.push(HashMap::new());
-                let result = self.declare(name, Type::Int, false).and_then(|()| self.block(body));
+                let result = self.declare(name, Type::Int, false).and_then(|()| self.loop_block(body));
                 self.scopes.pop();
                 result
             }
+            StmtKind::Break if self.loops == 0 => Err("'break' only works inside a loop".to_string()),
+            StmtKind::Continue if self.loops == 0 => {
+                Err("'continue' only works inside a loop".to_string())
+            }
+            StmtKind::Break | StmtKind::Continue => Ok(()),
             StmtKind::Expr(expr) => self.expr(expr).map(|_| ()),
         }
     }
@@ -320,12 +336,17 @@ impl Checker {
             }
             Expr::Index { list, index } => {
                 let list = self.value(list)?;
-                let Type::List(item) = list else {
-                    return Err(format!("'[ ]' needs a list, got {}", list.name()));
+                // A character of a str is itself a str.
+                let item = match list {
+                    Type::List(item) => item.ty(),
+                    Type::Str => Type::Str,
+                    other => {
+                        return Err(format!("'[ ]' needs a list or str, got {}", other.name()))
+                    }
                 };
                 let ty = self.value(index)?;
                 expect(Type::Int, ty, "a position")?;
-                Ok(item.ty())
+                Ok(item)
             }
             Expr::Int(_) => Ok(Type::Int),
             Expr::Str(_) => Ok(Type::Str),
@@ -352,8 +373,20 @@ impl Checker {
                     .collect::<Result<Vec<_>, _>>()?;
                 if name == "count" {
                     return match types.as_slice() {
-                        [Type::List(_)] => Ok(Type::Int),
-                        _ => Err("'count' takes one list".to_string()),
+                        [Type::List(_) | Type::Str] => Ok(Type::Int),
+                        _ => Err("'count' takes one list or str".to_string()),
+                    };
+                }
+                if name == "text" {
+                    return match types.as_slice() {
+                        [Type::Int] => Ok(Type::Str),
+                        _ => Err("'text' takes one int".to_string()),
+                    };
+                }
+                if name == "random" {
+                    return match types.as_slice() {
+                        [Type::Int, Type::Int] => Ok(Type::Int),
+                        _ => Err("'random' takes two ints, the lowest and the highest".to_string()),
                     };
                 }
                 if name == "pour" {
@@ -515,6 +548,26 @@ mod tests {
         assert!(main("pour([1])").is_err());
         assert!(main("pour([1] == [1])").is_err());
         assert!(run("lf put()\nend\nlf main()\nend").is_err());
+    }
+
+    #[test]
+    fn break_and_continue_need_a_loop() {
+        let main = |body: &str| run(&format!("lf main()\n {body}\nend"));
+        assert_eq!(main("while true\n when true\n break\n end\n continue\n end"), Ok(()));
+        assert!(main("break").is_err());
+        assert!(main("when true\n continue\n end").is_err());
+        assert!(main("each i in 1 to 2\n end\n break").is_err());
+    }
+
+    #[test]
+    fn small_built_ins_are_checked() {
+        let main = |body: &str| run(&format!("lf main()\n {body}\nend"));
+        assert_eq!(main("pour(\"n: \" + text(5))\n pour(count(\"hi\"))\n pour(\"hi\"[1] + \"!\")\n pour(random(1, 6))"), Ok(()));
+        assert!(main("pour(text(\"a\"))").is_err());
+        assert!(main("pour(random(6))").is_err());
+        assert!(main("pour(count(5))").is_err());
+        assert!(main("shift s = \"hi\"\n s[1] = \"a\"").is_err());
+        assert!(run("lf text()\nend\nlf main()\nend").is_err());
     }
 
     #[test]
