@@ -59,7 +59,7 @@ pub fn generate(program: &[Function]) -> String {
     let functions: String = program.iter().map(|f| generator.function(f)).collect();
 
     let mut data = String::new();
-    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory"];
+    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number"];
     for (i, text) in fixed.iter().enumerate() {
         emit_string(&mut data, &format!("fixed{i}"), text);
     }
@@ -403,6 +403,16 @@ impl Generator {
             self.line("call lust_consume");
             return Type::Str;
         }
+        if name == "number" {
+            self.line("call lust_number");
+            // lust_number leaves rdx = 0 when the text isn't a number.
+            self.line("test rdx, rdx");
+            match saved.get(1) {
+                Some(fallback) => self.line(&format!("cmovz rax, {}", slot(*fallback))),
+                None => self.line("jz lust_bad_number"),
+            }
+            return Type::Int;
+        }
         if name != "pour" {
             self.line(&format!("call lf_{name}"));
             return self.returns[name];
@@ -584,6 +594,76 @@ lust_no_memory PROC
     mov ecx, 1
     call ExitProcess
 lust_no_memory ENDP
+
+lust_bad_number PROC
+    lea rcx, fixed5
+    and rsp, -16
+    sub rsp, 32
+    call lust_pour_str
+    mov ecx, 1
+    call ExitProcess
+lust_bad_number ENDP
+
+; rcx = string. Gives the int in rax and rdx = 1, or rdx = 0 if it isn't one.
+; Spaces around it and a leading minus are fine.
+; rcx = next byte, r9 = end, r10 = minus seen
+lust_number PROC
+    mov r8, [rcx]
+    add rcx, 8
+    lea r9, [rcx+r8]
+number_front:
+    cmp rcx, r9
+    jae number_bad
+    cmp BYTE PTR [rcx], 32
+    je number_skip
+    cmp BYTE PTR [rcx], 9
+    jne number_back
+number_skip:
+    inc rcx
+    jmp number_front
+number_back:
+    cmp BYTE PTR [r9-1], 32
+    je number_trim
+    cmp BYTE PTR [r9-1], 9
+    jne number_sign
+number_trim:
+    dec r9
+    jmp number_back
+number_sign:
+    xor r10d, r10d
+    cmp BYTE PTR [rcx], 45
+    jne number_start
+    mov r10d, 1
+    inc rcx
+    cmp rcx, r9
+    jae number_bad
+number_start:
+    xor eax, eax
+number_digit:
+    ; count downwards, so the smallest int fits
+    movzx r11d, BYTE PTR [rcx]
+    sub r11, 48
+    cmp r11, 9
+    ja number_bad
+    imul rax, rax, 10
+    jo number_bad
+    sub rax, r11
+    jo number_bad
+    inc rcx
+    cmp rcx, r9
+    jb number_digit
+    test r10d, r10d
+    jnz number_good
+    neg rax
+    jo number_bad
+number_good:
+    mov edx, 1
+    ret
+number_bad:
+    xor eax, eax
+    xor edx, edx
+    ret
+lust_number ENDP
 
 ; rcx = size, gives a new block. Windows frees them all when the program ends.
 lust_alloc PROC

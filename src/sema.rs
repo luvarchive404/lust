@@ -85,7 +85,7 @@ impl Checker {
                 Some(type_name) => Type::from_name(type_name)?,
                 None => Type::Nothing,
             };
-            if name == "pour" || name == "consume" {
+            if name == "pour" || name == "consume" || name == "number" {
                 return Err(format!("'{name}' is built in, pick another name"));
             }
             if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
@@ -254,6 +254,20 @@ impl Checker {
                         Err("'consume' takes nothing".to_string())
                     };
                 }
+                if name == "number" {
+                    // The text, and optionally what to give if it isn't a number.
+                    let Some((&text, fallback)) = types.split_first() else {
+                        return Err("'number' needs some text".to_string());
+                    };
+                    if fallback.len() > 1 {
+                        return Err("'number' takes a text and at most one fallback".to_string());
+                    }
+                    expect(Type::Str, text, "'number'")?;
+                    if let Some(&fallback) = fallback.first() {
+                        expect(Type::Int, fallback, "the fallback of 'number'")?;
+                    }
+                    return Ok(Type::Int);
+                }
                 let signature = self
                     .functions
                     .get(name)
@@ -355,6 +369,15 @@ mod tests {
         assert!(run("lf main()\n pour(\"a\" - \"b\")\nend").is_err());
         assert!(run("lf main()\n pour(consume(\"a\"))\nend").is_err());
         assert!(run("lf consume()\nend\nlf main()\nend").is_err());
+    }
+
+    #[test]
+    fn number_takes_text_and_an_int_fallback() {
+        assert_eq!(run("lf main()\n pour(number(\"1\") + number(consume(), 0))\nend"), Ok(()));
+        assert!(run("lf main()\n pour(number())\nend").is_err());
+        assert!(run("lf main()\n pour(number(1))\nend").is_err());
+        assert!(run("lf main()\n pour(number(\"1\", \"2\"))\nend").is_err());
+        assert!(run("lf main()\n pour(number(\"1\", 2, 3))\nend").is_err());
     }
 
     #[test]

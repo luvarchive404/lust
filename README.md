@@ -35,6 +35,7 @@ end
 | `give` | return a value |
 | `pour` | print |
 | `consume()` | read a line of input |
+| `number(text)` | turn text into an `int` |
 | `keep` / `shift` | immutable / mutable variable |
 | `when` / `orwhen` / `otherwise` | if / else if / else |
 | `each i in 1 to 10` | loop over a range, both ends included |
@@ -53,8 +54,14 @@ lf main()
     pour("what's your name?")
     keep name = consume()
     pour("hi " + name)
+
+    pour("how old are you?")
+    keep age = number(consume(), 0)    -- 0 if it isn't a number
+    pour(age + 1)
 end
 ```
+
+Without a fallback, `number(text)` stops the program if the text isn't a number.
 
 ## Build and run
 
@@ -87,7 +94,6 @@ obsc run
 
 ## Not there yet
 
-- Turning typed text into an `int`
 - Lists, structs and modules
 
 ## Roadmap
@@ -99,7 +105,7 @@ obsc run
 - [x] Line numbers in errors
 - [x] Code generation tests
 - [x] `obsc`, the project tool (`obsc new`, `obsc run`)
-- [x] String joining and input
+- [x] String joining, input and text to number
 - [ ] Lists and structs
 - [ ] `pools` memory model
 - [ ] Language specification v0.1

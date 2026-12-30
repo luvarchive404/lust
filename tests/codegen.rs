@@ -166,3 +166,34 @@ fn text_in_any_language() {
     assert_eq!(output.lines().collect::<Vec<_>>(), ["Salam سلام 👋", "hi José 日本 🎉"]);
     assert_eq!(code, 0);
 }
+
+#[test]
+fn text_to_number() {
+    let cases = [
+        ("0", "0"), ("42", "42"), ("-7", "-7"), ("  12 \t", "12"), ("007", "7"),
+        ("9223372036854775807", "9223372036854775807"),
+        ("-9223372036854775808", "-9223372036854775808"),
+        // not numbers, so the fallback comes back
+        ("", "-1"), (" ", "-1"), ("-", "-1"), ("abc", "-1"), ("12a", "-1"), ("1 2", "-1"),
+        ("+5", "-1"), ("--5", "-1"), ("1.5", "-1"),
+        ("9223372036854775808", "-1"), ("-9223372036854775809", "-1"),
+        ("99999999999999999999", "-1"),
+    ];
+    let mut source = String::from("lf main()\n");
+    for (text, _) in cases {
+        source += &format!(" pour(number(\"{text}\", -1))\n");
+    }
+    // without a fallback, a good number works and the result can be used
+    source += " pour(number(\"41\") + 1)\nend";
+    let mut expected: Vec<&str> = cases.iter().map(|(_, result)| *result).collect();
+    expected.push("42");
+    prints("number", &source, &expected);
+}
+
+#[test]
+fn bad_number_without_fallback_stops_the_program() {
+    let source = "lf main()\n pour(number(consume()))\n pour(1)\nend";
+    let (output, code) = run_with_input("badnumber", source, "abc\n");
+    assert_eq!(output.trim_end(), "lust: not a number");
+    assert_eq!(code, 1);
+}
