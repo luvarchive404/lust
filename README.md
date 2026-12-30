@@ -2,8 +2,6 @@
 
 **lust** is a new general-purpose systems programming language. Its compiler is written in Rust from scratch, with no LLVM or compiler frameworks, and builds native Windows executables.
 
-*Simple to write. Powerful to use. Elegant by design.*
-
 > **Status: early.** Small programs compile and run on x86-64 Windows. Many features are still missing.
 
 ## A taste
