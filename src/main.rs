@@ -32,8 +32,11 @@ fn main() {
     match parser::parse(tokens) {
         Ok(program) => match sema::check(&program) {
             Ok(()) => build(Path::new(&path), &codegen::generate(&program)),
-            Err(message) => {
-                eprintln!("{path}: error: {message}");
+            Err(error) => {
+                match error.line {
+                    Some(line) => eprintln!("{path}:{line}: error: {}", error.message),
+                    None => eprintln!("{path}: error: {}", error.message),
+                }
                 process::exit(1);
             }
         },

@@ -179,26 +179,26 @@ impl Generator {
     }
 
     fn statement(&mut self, statement: &Stmt) {
-        match statement {
-            Stmt::Declare { name, value, .. } => {
+        match &statement.kind {
+            StmtKind::Declare { name, value, .. } => {
                 let ty = self.expr(value);
                 let index = self.declare(name, ty);
                 self.line(&format!("mov {}, rax", slot(index)));
             }
-            Stmt::Assign { name, value } => {
+            StmtKind::Assign { name, value } => {
                 self.expr(value);
                 let (index, _) = self.lookup(name);
                 self.line(&format!("mov {}, rax", slot(index)));
             }
-            Stmt::Give(value) => {
+            StmtKind::Give(value) => {
                 if let Some(value) = value {
                     self.expr(value);
                 }
                 self.line(&format!("jmp L{}", self.exit_label));
             }
-            Stmt::When { branches, otherwise } => {
+            StmtKind::When { branches, otherwise } => {
                 let done = self.label();
-                for (condition, body) in branches {
+                for Branch { condition, body, .. } in branches {
                     let next = self.label();
                     self.jump_if_false(condition, next);
                     self.block(body);
@@ -208,7 +208,7 @@ impl Generator {
                 self.block(otherwise);
                 self.place(done);
             }
-            Stmt::While { condition, body } => {
+            StmtKind::While { condition, body } => {
                 let top = self.label();
                 let done = self.label();
                 self.place(top);
@@ -217,7 +217,7 @@ impl Generator {
                 self.line(&format!("jmp L{top}"));
                 self.place(done);
             }
-            Stmt::Each { name, from, to, body } => {
+            StmtKind::Each { name, from, to, body } => {
                 let top = self.label();
                 let done = self.label();
                 self.expr(from);
@@ -244,7 +244,7 @@ impl Generator {
                 self.place(done);
                 self.scopes.pop();
             }
-            Stmt::Expr(expr) => {
+            StmtKind::Expr(expr) => {
                 self.expr(expr);
             }
         }

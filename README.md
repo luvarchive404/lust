@@ -2,6 +2,8 @@
 
 **lust** is a new general-purpose systems programming language. Its compiler is written in Rust from scratch, with no LLVM or compiler frameworks, and builds native Windows executables.
 
+*Simple to write. Powerful to use. Elegant by design.*
+
 > **Status: early.** Small programs compile and run on x86-64 Windows. Many features are still missing.
 
 ## A taste
@@ -18,7 +20,7 @@ lf main()
     end
 
     when total > 50
-        pour("Hello, World!")
+        pour("big W")
     otherwise
         pour(total)
     end
@@ -58,7 +60,6 @@ Run the compiler's tests with `cargo test`.
 
 ## Not there yet
 
-- Line numbers in semantic errors
 - Joining strings and reading input
 - Lists, structs and modules
 
@@ -68,7 +69,7 @@ Run the compiler's tests with `cargo test`.
 - [x] Semantic analysis
 - [x] Code generation and first native executable
 - [x] Functions, loops and printing
-- [ ] Line numbers in all errors
+- [x] Line numbers in errors
 - [ ] Code generation tests
 - [ ] `tide`, the project tool (`tide new`, `tide run`)
 - [ ] Strings, input, lists, structs

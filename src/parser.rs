@@ -32,6 +32,10 @@ impl Parser {
         &self.tokens[self.pos].kind
     }
 
+    fn line(&self) -> usize {
+        self.tokens[self.pos].line
+    }
+
     fn advance(&mut self) -> TokenKind {
         let kind = self.peek().clone();
         if kind != TokenKind::Eof {
@@ -80,6 +84,7 @@ impl Parser {
     }
 
     fn function(&mut self) -> Result<Function> {
+        let line = self.line();
         self.expect(TokenKind::Lf, "'lf'")?;
         let name = self.name()?;
         self.expect(TokenKind::LParen, "'('")?;
@@ -98,7 +103,7 @@ impl Parser {
         self.line_end()?;
         let body = self.block()?;
         self.expect(TokenKind::End, "'end'")?;
-        Ok(Function { name, params, return_type, body })
+        Ok(Function { line, name, params, return_type, body })
     }
 
     fn block(&mut self) -> Result<Vec<Stmt>> {
@@ -112,15 +117,20 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Result<Stmt> {
+        let line = self.line();
+        Ok(Stmt { line, kind: self.statement_kind()? })
+    }
+
+    fn statement_kind(&mut self) -> Result<StmtKind> {
         match self.peek() {
             TokenKind::Keep => self.declare(false),
             TokenKind::Shift => self.declare(true),
             TokenKind::Give => {
                 self.advance();
                 if matches!(self.peek(), TokenKind::Newline | TokenKind::Eof) {
-                    Ok(Stmt::Give(None))
+                    Ok(StmtKind::Give(None))
                 } else {
-                    Ok(Stmt::Give(Some(self.expr()?)))
+                    Ok(StmtKind::Give(Some(self.expr()?)))
                 }
             }
             TokenKind::When => self.when(),
@@ -130,7 +140,7 @@ impl Parser {
                 self.line_end()?;
                 let body = self.block()?;
                 self.expect(TokenKind::End, "'end'")?;
-                Ok(Stmt::While { condition, body })
+                Ok(StmtKind::While { condition, body })
             }
             TokenKind::Each => {
                 self.advance();
@@ -142,34 +152,35 @@ impl Parser {
                 self.line_end()?;
                 let body = self.block()?;
                 self.expect(TokenKind::End, "'end'")?;
-                Ok(Stmt::Each { name, from, to, body })
+                Ok(StmtKind::Each { name, from, to, body })
             }
             TokenKind::Ident(_) if self.tokens[self.pos + 1].kind == TokenKind::Assign => {
                 let name = self.name()?;
                 self.advance(); // '='
-                Ok(Stmt::Assign { name, value: self.expr()? })
+                Ok(StmtKind::Assign { name, value: self.expr()? })
             }
-            _ => Ok(Stmt::Expr(self.expr()?)),
+            _ => Ok(StmtKind::Expr(self.expr()?)),
         }
     }
 
-    fn declare(&mut self, mutable: bool) -> Result<Stmt> {
+    fn declare(&mut self, mutable: bool) -> Result<StmtKind> {
         self.advance();
         let name = self.name()?;
         let type_name = if self.eat(&TokenKind::Colon) { Some(self.name()?) } else { None };
         self.expect(TokenKind::Assign, "'='")?;
         let value = self.expr()?;
-        Ok(Stmt::Declare { name, mutable, type_name, value })
+        Ok(StmtKind::Declare { name, mutable, type_name, value })
     }
 
-    fn when(&mut self) -> Result<Stmt> {
+    fn when(&mut self) -> Result<StmtKind> {
         self.advance();
         let mut branches = Vec::new();
         let mut otherwise = Vec::new();
         loop {
+            let line = self.line();
             let condition = self.expr()?;
             self.line_end()?;
-            branches.push((condition, self.block()?));
+            branches.push(Branch { line, condition, body: self.block()? });
             if !self.eat(&TokenKind::OrWhen) {
                 break;
             }
@@ -179,7 +190,7 @@ impl Parser {
             otherwise = self.block()?;
         }
         self.expect(TokenKind::End, "'end'")?;
-        Ok(Stmt::When { branches, otherwise })
+        Ok(StmtKind::When { branches, otherwise })
     }
 
     fn expr(&mut self) -> Result<Expr> {
@@ -295,15 +306,15 @@ mod tests {
             left: Box::new(Expr::Int(1)),
             right: Box::new(product),
         };
-        assert_eq!(functions[0].body, vec![Stmt::Give(Some(sum))]);
+        assert_eq!(functions[0].body, vec![Stmt { line: 2, kind: StmtKind::Give(Some(sum)) }]);
     }
 
     #[test]
     fn when_chain() {
         let source = "lf f()\n when a\n pour(1)\n orwhen b\n pour(2)\n otherwise\n pour(3)\n end\nend";
         let functions = program(source).unwrap();
-        assert!(matches!(&functions[0].body[0],
-            Stmt::When { branches, otherwise } if branches.len() == 2 && otherwise.len() == 1));
+        assert!(matches!(&functions[0].body[0].kind,
+            StmtKind::When { branches, otherwise } if branches.len() == 2 && otherwise.len() == 1));
     }
 
     #[test]

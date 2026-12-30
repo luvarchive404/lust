@@ -1,5 +1,6 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    pub line: usize,
     pub name: String,
     pub params: Vec<Param>,
     pub return_type: Option<String>,
@@ -13,14 +14,28 @@ pub struct Param {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Stmt {
+pub struct Stmt {
+    pub line: usize,
+    pub kind: StmtKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StmtKind {
     Declare { name: String, mutable: bool, type_name: Option<String>, value: Expr },
     Assign { name: String, value: Expr },
     Give(Option<Expr>),
-    When { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
+    When { branches: Vec<Branch>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     Each { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
     Expr(Expr),
+}
+
+/// One `when` or `orwhen`, with the line its condition is on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Branch {
+    pub line: usize,
+    pub condition: Expr,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

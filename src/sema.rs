@@ -43,54 +43,77 @@ struct Variable {
     mutable: bool,
 }
 
+/// What is wrong, and where. A missing `main` has no line.
+#[derive(Debug, PartialEq)]
+pub struct SemaError {
+    pub message: String,
+    pub line: Option<usize>,
+}
+
 struct Checker {
+    /// Line being checked, used to place an error.
+    line: Option<usize>,
     functions: HashMap<String, Signature>,
     scopes: Vec<HashMap<String, Variable>>,
     returns: Type,
 }
 
-pub fn check(program: &[Function]) -> Result<(), String> {
-    let mut checker = Checker { functions: HashMap::new(), scopes: Vec::new(), returns: Type::Nothing };
+pub fn check(program: &[Function]) -> Result<(), SemaError> {
+    let mut checker = Checker {
+        line: None,
+        functions: HashMap::new(),
+        scopes: Vec::new(),
+        returns: Type::Nothing,
+    };
+    checker
+        .program(program)
+        .map_err(|message| SemaError { message, line: checker.line })
+}
 
-    // Collect signatures first, so functions can be called before they are written.
-    for function in program {
-        let name = &function.name;
-        let params = function
-            .params
-            .iter()
-            .map(|p| Type::from_name(&p.type_name))
-            .collect::<Result<Vec<_>, _>>()?;
-        let returns = match &function.return_type {
-            Some(type_name) => Type::from_name(type_name)?,
-            None => Type::Nothing,
-        };
-        if name == "pour" {
-            return Err("'pour' is built in, pick another name".to_string());
+impl Checker {
+    fn program(&mut self, program: &[Function]) -> Result<(), String> {
+        // Collect signatures first, so functions can be called before they are written.
+        for function in program {
+            self.line = Some(function.line);
+            let name = &function.name;
+            let params = function
+                .params
+                .iter()
+                .map(|p| Type::from_name(&p.type_name))
+                .collect::<Result<Vec<_>, _>>()?;
+            let returns = match &function.return_type {
+                Some(type_name) => Type::from_name(type_name)?,
+                None => Type::Nothing,
+            };
+            if name == "pour" {
+                return Err("'pour' is built in, pick another name".to_string());
+            }
+            if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
+                return Err(format!("'{name}' is defined twice"));
+            }
         }
-        if checker.functions.insert(name.clone(), Signature { params, returns }).is_some() {
-            return Err(format!("'{name}' is defined twice"));
+
+        self.line = program.iter().find(|f| f.name == "main").map(|f| f.line);
+        match self.functions.get("main") {
+            Some(main) if main.params.is_empty() && main.returns == Type::Nothing => {}
+            Some(_) => return Err("'main' takes nothing and gives nothing".to_string()),
+            None => return Err("there is no 'lf main()'".to_string()),
         }
-    }
 
-    match checker.functions.get("main") {
-        Some(main) if main.params.is_empty() && main.returns == Type::Nothing => {}
-        Some(_) => return Err("'main' takes nothing and gives nothing".to_string()),
-        None => return Err("there is no 'lf main()'".to_string()),
+        for function in program {
+            self
+                .function(function)
+                .map_err(|message| format!("in lf {}: {message}", function.name))?;
+        }
+        Ok(())
     }
-
-    for function in program {
-        checker
-            .function(function)
-            .map_err(|message| format!("in lf {}: {message}", function.name))?;
-    }
-    Ok(())
 }
 
 fn always_gives(body: &[Stmt]) -> bool {
-    body.iter().any(|statement| match statement {
-        Stmt::Give(_) => true,
-        Stmt::When { branches, otherwise } => {
-            branches.iter().all(|(_, b)| always_gives(b)) && always_gives(otherwise)
+    body.iter().any(|statement| match &statement.kind {
+        StmtKind::Give(_) => true,
+        StmtKind::When { branches, otherwise } => {
+            branches.iter().all(|b| always_gives(&b.body)) && always_gives(otherwise)
         }
         _ => false,
     })
@@ -106,6 +129,7 @@ fn expect(wanted: Type, found: Type, what: &str) -> Result<(), String> {
 
 impl Checker {
     fn function(&mut self, function: &Function) -> Result<(), String> {
+        self.line = Some(function.line);
         self.returns = self.functions[&function.name].returns;
         self.scopes = vec![HashMap::new()];
         for param in &function.params {
@@ -115,6 +139,7 @@ impl Checker {
             self.statement(statement)?;
         }
         if self.returns != Type::Nothing && !always_gives(&function.body) {
+            self.line = Some(function.line);
             return Err(format!("not every path gives a {}", self.returns.name()));
         }
         Ok(())
@@ -144,15 +169,16 @@ impl Checker {
     }
 
     fn statement(&mut self, statement: &Stmt) -> Result<(), String> {
-        match statement {
-            Stmt::Declare { name, mutable, type_name, value } => {
+        self.line = Some(statement.line);
+        match &statement.kind {
+            StmtKind::Declare { name, mutable, type_name, value } => {
                 let ty = self.value(value)?;
                 if let Some(type_name) = type_name {
                     expect(Type::from_name(type_name)?, ty, &format!("'{name}'"))?;
                 }
                 self.declare(name, ty, *mutable)
             }
-            Stmt::Assign { name, value } => {
+            StmtKind::Assign { name, value } => {
                 let variable = self.lookup(name)?;
                 if !variable.mutable {
                     return Err(format!("'{name}' can't change, declare it with 'shift'"));
@@ -160,27 +186,28 @@ impl Checker {
                 let ty = self.value(value)?;
                 expect(variable.ty, ty, &format!("'{name}'"))
             }
-            Stmt::Give(value) => {
+            StmtKind::Give(value) => {
                 let ty = match value {
                     Some(value) => self.value(value)?,
                     None => Type::Nothing,
                 };
                 expect(self.returns, ty, "'give'")
             }
-            Stmt::When { branches, otherwise } => {
-                for (condition, body) in branches {
+            StmtKind::When { branches, otherwise } => {
+                for Branch { line, condition, body } in branches {
+                    self.line = Some(*line);
                     let ty = self.value(condition)?;
                     expect(Type::Bool, ty, "'when'")?;
                     self.block(body)?;
                 }
                 self.block(otherwise)
             }
-            Stmt::While { condition, body } => {
+            StmtKind::While { condition, body } => {
                 let ty = self.value(condition)?;
                 expect(Type::Bool, ty, "'while'")?;
                 self.block(body)
             }
-            Stmt::Each { name, from, to, body } => {
+            StmtKind::Each { name, from, to, body } => {
                 for bound in [from, to] {
                     let ty = self.value(bound)?;
                     expect(Type::Int, ty, "'each'")?;
@@ -190,7 +217,7 @@ impl Checker {
                 self.scopes.pop();
                 result
             }
-            Stmt::Expr(expr) => self.expr(expr).map(|_| ()),
+            StmtKind::Expr(expr) => self.expr(expr).map(|_| ()),
         }
     }
 
@@ -268,7 +295,7 @@ mod tests {
     use super::*;
     use crate::{lexer::lex, parser::parse};
 
-    fn run(source: &str) -> Result<(), String> {
+    fn run(source: &str) -> Result<(), SemaError> {
         check(&parse(lex(source).unwrap()).unwrap())
     }
 
@@ -279,7 +306,7 @@ mod tests {
 
     #[test]
     fn keep_cannot_change() {
-        assert!(run("lf main()\n keep x = 1\n x = 2\nend").unwrap_err().contains("can't change"));
+        assert!(run("lf main()\n keep x = 1\n x = 2\nend").unwrap_err().message.contains("can't change"));
     }
 
     #[test]
@@ -291,6 +318,25 @@ mod tests {
     fn rejects_unknown_names_and_wrong_arguments() {
         assert!(run("lf main()\n pour(nope)\nend").is_err());
         assert!(run("lf f(a: int)\nend\nlf main()\n f()\nend").is_err());
+    }
+
+    fn line_of(source: &str) -> Option<usize> {
+        run(source).unwrap_err().line
+    }
+
+    #[test]
+    fn errors_point_at_the_right_line() {
+        // a plain statement
+        assert_eq!(line_of("lf main()\n keep x = 1\n\n x = 2\nend"), Some(4));
+        // inside a block, with a comment above
+        assert_eq!(line_of("lf main()\n while true\n -- hi\n pour(nope)\n end\nend"), Some(4));
+        // an orwhen condition, not the first 'when'
+        assert_eq!(line_of("lf main()\n when true\n pour(1)\n orwhen 5\n end\nend"), Some(4));
+        // problems with a whole function point at its 'lf'
+        assert_eq!(line_of("lf main()\nend\nlf f() -> int\n pour(1)\nend"), Some(3));
+        assert_eq!(line_of("lf main()\nend\nlf main()\nend"), Some(3));
+        // nothing to point at
+        assert_eq!(line_of("lf f()\nend"), None);
     }
 
     #[test]
