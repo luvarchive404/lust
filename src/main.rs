@@ -22,7 +22,8 @@ fn main() {
         }
     };
 
-    let tokens = match lexer::lex(&source) {
+    // Some editors start a UTF-8 file with an invisible mark.
+    let tokens = match lexer::lex(source.trim_start_matches('\u{feff}')) {
         Ok(tokens) => tokens,
         Err(error) => {
             eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);

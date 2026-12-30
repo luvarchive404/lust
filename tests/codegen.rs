@@ -158,3 +158,11 @@ fn consume_reads_one_line_at_a_time() {
     assert_eq!(output.lines().collect::<Vec<_>>(), ["hi Ana and Bo", "true", &long, "last", "true"]);
     assert_eq!(code, 0);
 }
+
+#[test]
+fn text_in_any_language() {
+    let source = "\u{feff}lf main()\n pour(\"Salam سلام 👋\")\n pour(\"hi \" + consume())\nend";
+    let (output, code) = run_with_input("unicode", source, "José 日本 🎉\r\n");
+    assert_eq!(output.lines().collect::<Vec<_>>(), ["Salam سلام 👋", "hi José 日本 🎉"]);
+    assert_eq!(code, 0);
+}

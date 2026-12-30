@@ -75,7 +75,13 @@ pub fn generate(program: &[Function]) -> String {
          extern ReadFile:PROC\n\
          extern GetProcessHeap:PROC\n\
          extern HeapAlloc:PROC\n\
-         extern HeapReAlloc:PROC\n\n\
+         extern HeapReAlloc:PROC\n\
+         extern HeapFree:PROC\n\
+         extern GetConsoleMode:PROC\n\
+         extern ReadConsoleW:PROC\n\
+         extern WriteConsoleW:PROC\n\
+         extern MultiByteToWideChar:PROC\n\
+         extern WideCharToMultiByte:PROC\n\n\
          .data\n\
          newline BYTE 10\n\
          {data}\n\
@@ -425,20 +431,68 @@ const RUNTIME: &str = r#"lust_start PROC
     call ExitProcess
 lust_start ENDP
 
-; rcx = bytes, rdx = length
+; rcx = bytes (UTF-8), rdx = length
+; A console needs UTF-16, or it garbles anything that isn't English.
+; Files and pipes get the bytes as they are.
+; rbx = bytes, rsi = length, rdi = output, r12 = UTF-16 copy
 lust_write PROC
+    push rbx
+    push rsi
+    push rdi
+    push r12
     sub rsp, 72
-    mov [rsp+48], rcx
-    mov [rsp+56], rdx
+    mov rbx, rcx
+    mov rsi, rdx
     mov ecx, -11
     call GetStdHandle
+    mov rdi, rax
+    mov rcx, rdi
+    lea rdx, [rsp+48]
+    call GetConsoleMode
+    test eax, eax
+    jz write_bytes
+    test rsi, rsi
+    jz write_done
+    call GetProcessHeap
     mov rcx, rax
-    mov rdx, [rsp+48]
-    mov r8, [rsp+56]
-    lea r9, [rsp+40]
+    xor edx, edx
+    lea r8, [rsi+rsi]
+    call HeapAlloc
+    test rax, rax
+    jz write_bytes
+    mov r12, rax
+    mov ecx, 65001
+    xor edx, edx
+    mov r8, rbx
+    mov r9, rsi
+    mov [rsp+32], r12
+    mov [rsp+40], rsi
+    call MultiByteToWideChar
+    mov rcx, rdi
+    mov rdx, r12
+    mov r8d, eax
+    lea r9, [rsp+56]
+    mov QWORD PTR [rsp+32], 0
+    call WriteConsoleW
+    call GetProcessHeap
+    mov rcx, rax
+    xor edx, edx
+    mov r8, r12
+    call HeapFree
+    jmp write_done
+write_bytes:
+    mov rcx, rdi
+    mov rdx, rbx
+    mov r8, rsi
+    lea r9, [rsp+56]
     mov QWORD PTR [rsp+32], 0
     call WriteFile
+write_done:
     add rsp, 72
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
     ret
 lust_write ENDP
 
@@ -577,35 +631,54 @@ lust_join PROC
     ret
 lust_join ENDP
 
-; Reads one line, one byte at a time so nothing after it is taken.
-; rbx = string, rsi = length, rdi = room, r12 = input
+; Reads one line and gives it as UTF-8. A console is read as UTF-16 and
+; converted, a file or pipe already holds UTF-8. One unit is read at a
+; time, so nothing after the line is taken.
+; rbx = string, rsi = bytes so far, rdi = room, r12 = input,
+; r13 = unit size: 2 for a console, 1 otherwise
 lust_consume PROC
     push rbx
     push rsi
     push rdi
     push r12
-    sub rsp, 56
+    push r13
+    sub rsp, 96
     mov ecx, -10
     call GetStdHandle
     mov r12, rax
+    mov r13d, 1
+    mov rcx, r12
+    lea rdx, [rsp+80]
+    call GetConsoleMode
+    test eax, eax
+    jz consume_start
+    mov r13d, 2
+consume_start:
     mov edi, 64
-    mov ecx, 72
+    mov ecx, 80
     call lust_alloc
     mov rbx, rax
     xor esi, esi
 consume_next:
     mov rcx, r12
-    lea rdx, [rsp+48]
+    lea rdx, [rsp+72]
     mov r8d, 1
-    lea r9, [rsp+40]
+    lea r9, [rsp+64]
     mov QWORD PTR [rsp+32], 0
-    mov QWORD PTR [rsp+40], 0
+    mov QWORD PTR [rsp+64], 0
+    mov QWORD PTR [rsp+72], 0
+    cmp r13, 2
+    je consume_wide
     call ReadFile
+    jmp consume_got
+consume_wide:
+    call ReadConsoleW
+consume_got:
     test eax, eax
     jz consume_end
-    cmp DWORD PTR [rsp+40], 0
+    cmp DWORD PTR [rsp+64], 0
     je consume_end
-    cmp BYTE PTR [rsp+48], 10
+    cmp WORD PTR [rsp+72], 10
     je consume_end
     cmp rsi, rdi
     jb consume_store
@@ -614,27 +687,63 @@ consume_next:
     mov rcx, rax
     xor edx, edx
     mov r8, rbx
-    lea r9, [rdi+8]
+    lea r9, [rdi+16]
     call HeapReAlloc
     test rax, rax
     jz lust_no_memory
     mov rbx, rax
 consume_store:
-    mov al, [rsp+48]
-    mov [rbx+rsi+8], al
-    inc rsi
+    mov ax, [rsp+72]
+    mov [rbx+rsi+8], ax
+    add rsi, r13
     jmp consume_next
 consume_end:
+    cmp r13, 2
+    je consume_console
     ; Windows ends lines with 13 10, so drop the 13
     test rsi, rsi
     jz consume_done
     cmp BYTE PTR [rbx+rsi+7], 13
     jne consume_done
     dec rsi
+    jmp consume_done
+consume_console:
+    test rsi, rsi
+    jz consume_done
+    cmp WORD PTR [rbx+rsi+6], 13
+    jne consume_eof
+    sub rsi, 2
+    jz consume_done
+consume_eof:
+    ; Ctrl+Z means there is no more input
+    cmp WORD PTR [rbx+8], 26
+    jne consume_convert
+    xor esi, esi
+    jmp consume_done
+consume_convert:
+    ; a UTF-16 unit is at most 3 bytes of UTF-8
+    shr rsi, 1
+    lea rcx, [rsi+rsi*2+8]
+    call lust_alloc
+    mov rdi, rax
+    mov ecx, 65001
+    xor edx, edx
+    lea r8, [rbx+8]
+    mov r9, rsi
+    lea rax, [rdi+8]
+    mov [rsp+32], rax
+    lea rax, [rsi+rsi*2]
+    mov [rsp+40], rax
+    mov QWORD PTR [rsp+48], 0
+    mov QWORD PTR [rsp+56], 0
+    call WideCharToMultiByte
+    mov esi, eax
+    mov rbx, rdi
 consume_done:
     mov [rbx], rsi
     mov rax, rbx
-    add rsp, 56
+    add rsp, 96
+    pop r13
     pop r12
     pop rdi
     pop rsi
