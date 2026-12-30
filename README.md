@@ -58,6 +58,22 @@ hello.exe
 
 Run the compiler's tests with `cargo test`.
 
+## obsc, the project tool
+
+Install `lust` and `obsc` once, from the Lust folder:
+
+```
+cargo install --path .
+```
+
+Then, from any folder in the x64 Native Tools prompt:
+
+```
+obsc new myapp
+cd myapp
+obsc run
+```
+
 ## Not there yet
 
 - Joining strings and reading input
@@ -70,8 +86,8 @@ Run the compiler's tests with `cargo test`.
 - [x] Code generation and first native executable
 - [x] Functions, loops and printing
 - [x] Line numbers in errors
-- [ ] Code generation tests
-- [ ] `obsc`, the project tool (`obsc new`, `obsc run`)
+- [x] Code generation tests
+- [x] `obsc`, the project tool (`obsc new`, `obsc run`)
 - [ ] Strings, input, lists, structs
 - [ ] `pools` memory model
 - [ ] Language specification v0.1

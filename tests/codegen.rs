@@ -1,0 +1,125 @@
+//! Builds real programs with the compiler, runs them and checks what they print.
+//! Needs ml64 and link, so run from the x64 Native Tools Command Prompt.
+#![cfg(windows)]
+
+use std::process::Command;
+use std::{env, fs, process};
+
+/// Returns what the program printed and its exit code.
+fn run(name: &str, source: &str) -> (String, i32) {
+    let folder = env::temp_dir().join(format!("lust-test-{}-{name}", process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("test.lust");
+    fs::write(&file, source).unwrap();
+
+    let built = Command::new(env!("CARGO_BIN_EXE_lust")).arg(&file).output().unwrap();
+    assert!(
+        built.status.success(),
+        "did not build:\n{}{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(folder.join("test.exe")).output().unwrap();
+    let _ = fs::remove_dir_all(&folder);
+    (String::from_utf8(ran.stdout).unwrap(), ran.status.code().unwrap())
+}
+
+fn prints(name: &str, source: &str, expected: &[&str]) {
+    let (output, code) = run(name, source);
+    assert_eq!(output.lines().collect::<Vec<_>>(), expected);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn math_and_precedence() {
+    prints(
+        "math",
+        "lf main()\n pour(2 + 3 * 4)\n pour((2 + 3) * 4)\n pour(10 - 4 - 3)\n pour(-7 / 2)\n pour(-7 % 2)\nend",
+        &["14", "20", "3", "-3", "-1"],
+    );
+}
+
+#[test]
+fn printing_each_type() {
+    prints(
+        "types",
+        "lf main()\n pour(\"hi\")\n pour(\"\")\n pour(true)\n pour(1 > 2)\n pour(0)\n pour(-9223372036854775807 - 1)\nend",
+        &["hi", "", "true", "false", "0", "-9223372036854775808"],
+    );
+}
+
+#[test]
+fn branches() {
+    prints(
+        "branches",
+        "lf size(n: int) -> str\n when n < 10\n  give \"small\"\n orwhen n < 100\n  give \"medium\"\n otherwise\n  give \"big\"\n end\nend\n\
+         lf main()\n pour(size(1))\n pour(size(50))\n pour(size(500))\nend",
+        &["small", "medium", "big"],
+    );
+}
+
+#[test]
+fn loops() {
+    prints(
+        "loops",
+        "lf main()\n shift n = 3\n while n > 0\n  pour(n)\n  n = n - 1\n end\n\
+         each i in 1 to 3\n  pour(i)\n end\n each i in 5 to 1\n  pour(i)\n end\n\
+         each i in 9223372036854775806 to 9223372036854775807\n  pour(i)\n end\nend",
+        &["3", "2", "1", "1", "2", "3", "9223372036854775806", "9223372036854775807"],
+    );
+}
+
+#[test]
+fn recursion_and_many_arguments() {
+    prints(
+        "calls",
+        "lf fact(n: int) -> int\n when n <= 1\n  give 1\n end\n give n * fact(n - 1)\nend\n\
+         lf six(a: int, b: int, c: int, d: int, e: int, f: int) -> int\n give a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f\nend\n\
+         lf main()\n pour(fact(10))\n pour(six(1, 2, 3, 4, 5, fact(3)))\nend",
+        &["3628800", "123456"],
+    );
+}
+
+#[test]
+fn and_or_skip_the_right_side() {
+    prints(
+        "logic",
+        "lf loud() -> bool\n pour(\"ran\")\n give true\nend\n\
+         lf main()\n pour(false and loud())\n pour(true or loud())\n pour(true and loud())\n pour(not true)\nend",
+        &["false", "true", "ran", "true", "false"],
+    );
+}
+
+#[test]
+fn comparing_strings() {
+    prints(
+        "strings",
+        "lf main()\n pour(\"abc\" == \"abc\")\n pour(\"abc\" == \"abd\")\n pour(\"abc\" != \"ab\")\nend",
+        &["true", "false", "true"],
+    );
+}
+
+#[test]
+fn overflow_stops_the_program() {
+    for (name, sum) in [
+        ("add", "big + 1"),
+        ("mul", "big * 2"),
+        ("sub", "-big - 2"),
+        ("div", "(-big - 1) / -1"),
+    ] {
+        let source = format!("lf main()\n keep big = 9223372036854775807\n pour({sum})\n pour(1)\nend");
+        let (output, code) = run(name, &source);
+        assert_eq!(output.trim_end(), "lust: number overflow", "{sum}");
+        assert_eq!(code, 1, "{sum}");
+    }
+}
+
+#[test]
+fn dividing_by_zero_stops_the_program() {
+    for (name, sum) in [("slash", "1 / zero"), ("percent", "1 % zero")] {
+        let source = format!("lf main()\n keep zero = 0\n pour({sum})\n pour(1)\nend");
+        let (output, code) = run(name, &source);
+        assert_eq!(output.trim_end(), "lust: divided by zero", "{sum}");
+        assert_eq!(code, 1, "{sum}");
+    }
+}
