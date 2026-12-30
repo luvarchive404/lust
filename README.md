@@ -1,10 +1,8 @@
 # Lust
 
-**Simple to write. Powerful to use. Elegant by design.**
-
 Lust is a new general-purpose systems programming language. Its compiler will be written in Rust and produce standalone native executables.
 
-> **Status: design stage.** There is no working compiler yet. Everything below is a goal, not a feature.
+> **Status: design stage.** There is no working compiler yet. Everything below is an aim.
 
 ## Goals
 
