@@ -1,6 +1,6 @@
-# Lust
+# lust
 
-Lust is a new general-purpose systems programming language. Its compiler will be written in Rust and produce standalone native executables.
+**lust** is a new general-purpose systems programming language. Its compiler will be written in Rust and produce standalone native executables.
 
 > **Status: design stage.** There is no working compiler yet. Everything below is an aim.
 
