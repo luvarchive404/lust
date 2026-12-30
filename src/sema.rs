@@ -11,6 +11,7 @@ enum Type {
     Bool,
     Nothing,
     List(Item),
+    Form(&'static str),
 }
 
 /// What a list can hold.
@@ -50,6 +51,7 @@ impl Type {
             Type::List(Item::Int) => "[int]",
             Type::List(Item::Str) => "[str]",
             Type::List(Item::Bool) => "[bool]",
+            Type::Form(name) => name,
         }
     }
 
@@ -65,6 +67,8 @@ impl Type {
         }
     }
 }
+
+const BUILT_IN: [&str; 7] = ["pour", "consume", "number", "put", "count", "text", "random"];
 
 struct Signature {
     params: Vec<Type>,
@@ -88,16 +92,18 @@ struct Checker {
     /// Line being checked, used to place an error.
     line: Option<usize>,
     functions: HashMap<String, Signature>,
+    forms: HashMap<&'static str, Vec<(String, Type)>>,
     scopes: Vec<HashMap<String, Variable>>,
     returns: Type,
     /// How many loops we are inside.
     loops: usize,
 }
 
-pub fn check(program: &[Function]) -> Result<(), SemaError> {
+pub fn check(program: &Program) -> Result<(), SemaError> {
     let mut checker = Checker {
         line: None,
         functions: HashMap::new(),
+        forms: HashMap::new(),
         scopes: Vec::new(),
         returns: Type::Nothing,
         loops: 0,
@@ -108,7 +114,58 @@ pub fn check(program: &[Function]) -> Result<(), SemaError> {
 }
 
 impl Checker {
-    fn program(&mut self, program: &[Function]) -> Result<(), String> {
+    fn type_of(&self, name: &str) -> Result<Type, String> {
+        match self.forms.get_key_value(name) {
+            Some((&form, _)) => Ok(Type::Form(form)),
+            None => Type::from_name(name),
+        }
+    }
+
+    fn add_form(&mut self, form: &Form) -> Result<(), String> {
+        let name = &form.name;
+        if BUILT_IN.contains(&name.as_str()) || ["int", "str", "bool"].contains(&name.as_str()) {
+            return Err(format!("'{name}' is built in, pick another name"));
+        }
+        if form.fields.is_empty() {
+            return Err(format!("form '{name}' needs at least one field"));
+        }
+        let mut fields: Vec<(String, Type)> = Vec::new();
+        for field in &form.fields {
+            if fields.iter().any(|(other, _)| *other == field.name) {
+                return Err(format!("'{}' is in form '{name}' twice", field.name));
+            }
+            let ty = Type::from_name(&field.type_name)
+                .ok()
+                .filter(|ty| matches!(ty, Type::Int | Type::Str | Type::Bool))
+                .ok_or_else(|| "a form field can only be int, str or bool".to_string())?;
+            fields.push((field.name.clone(), ty));
+        }
+        // Lives as long as the compiler runs, which keeps `Type` easy to copy.
+        let key: &'static str = Box::leak(name.clone().into_boxed_str());
+        if self.forms.insert(key, fields).is_some() {
+            return Err(format!("'{name}' is defined twice"));
+        }
+        Ok(())
+    }
+
+    /// Where `field` sits in the form, and its type.
+    fn field(&self, ty: Type, field: &str) -> Result<Type, String> {
+        let Type::Form(form) = ty else {
+            return Err(format!("'.{field}' needs a form, got {}", ty.name()));
+        };
+        self.forms[form]
+            .iter()
+            .find(|(name, _)| name == field)
+            .map(|(_, ty)| *ty)
+            .ok_or_else(|| format!("form '{form}' has no field '{field}'"))
+    }
+
+    fn program(&mut self, program: &Program) -> Result<(), String> {
+        for form in &program.forms {
+            self.line = Some(form.line);
+            self.add_form(form)?;
+        }
+        let program = &program.functions;
         // Collect signatures first, so functions can be called before they are written.
         for function in program {
             self.line = Some(function.line);
@@ -116,14 +173,17 @@ impl Checker {
             let params = function
                 .params
                 .iter()
-                .map(|p| Type::from_name(&p.type_name))
+                .map(|p| self.type_of(&p.type_name))
                 .collect::<Result<Vec<_>, _>>()?;
             let returns = match &function.return_type {
-                Some(type_name) => Type::from_name(type_name)?,
+                Some(type_name) => self.type_of(type_name)?,
                 None => Type::Nothing,
             };
-            if ["pour", "consume", "number", "put", "count", "text", "random"].contains(&name.as_str()) {
+            if BUILT_IN.contains(&name.as_str()) {
                 return Err(format!("'{name}' is built in, pick another name"));
+            }
+            if self.forms.contains_key(name.as_str()) {
+                return Err(format!("'{name}' is already a form"));
             }
             if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
                 return Err(format!("'{name}' is defined twice"));
@@ -170,7 +230,8 @@ impl Checker {
         self.returns = self.functions[&function.name].returns;
         self.scopes = vec![HashMap::new()];
         for param in &function.params {
-            self.declare(&param.name, Type::from_name(&param.type_name)?, false)?;
+            let ty = self.type_of(&param.type_name)?;
+            self.declare(&param.name, ty, false)?;
         }
         for statement in &function.body {
             self.statement(statement)?;
@@ -219,7 +280,7 @@ impl Checker {
             StmtKind::Declare { name, mutable, type_name, value } => {
                 let ty = match type_name {
                     Some(type_name) => {
-                        let wanted = Type::from_name(type_name)?;
+                        let wanted = self.type_of(type_name)?;
                         let found = self.wanted(value, wanted)?;
                         expect(wanted, found, &format!("'{name}'"))?;
                         wanted
@@ -242,6 +303,15 @@ impl Checker {
                 expect(Type::Int, ty, "a position")?;
                 let ty = self.value(value)?;
                 expect(item.ty(), ty, &format!("an item of '{name}'"))
+            }
+            StmtKind::AssignField { name, field, value } => {
+                let variable = self.lookup(name)?;
+                let wanted = self.field(variable.ty, field)?;
+                if !variable.mutable {
+                    return Err(format!("'{name}' can't change, declare it with 'shift'"));
+                }
+                let ty = self.value(value)?;
+                expect(wanted, ty, &format!("'{name}.{field}'"))
             }
             StmtKind::EachItem { name, list, body } => {
                 let item = match self.value(list)? {
@@ -348,11 +418,27 @@ impl Checker {
                 expect(Type::Int, ty, "a position")?;
                 Ok(item)
             }
+            Expr::Field { value, field } => {
+                let ty = self.value(value)?;
+                self.field(ty, field)
+            }
             Expr::Int(_) => Ok(Type::Int),
             Expr::Str(_) => Ok(Type::Str),
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Name(name) => Ok(self.lookup(name)?.ty),
             Expr::Call { name, args } => {
+                // `Player("Ana", 100)` makes a form, one value per field.
+                if let Some((&form, fields)) = self.forms.get_key_value(name.as_str()) {
+                    let fields = fields.clone();
+                    if fields.len() != args.len() {
+                        return Err(format!("'{form}' has {} fields, got {}", fields.len(), args.len()));
+                    }
+                    for ((field, wanted), value) in fields.iter().zip(args) {
+                        let ty = self.value(value)?;
+                        expect(*wanted, ty, &format!("'{form}.{field}'"))?;
+                    }
+                    return Ok(Type::Form(form));
+                }
                 if name == "put" {
                     let [Expr::Name(list), value] = args.as_slice() else {
                         return Err("'put' takes a list's name and what to add".to_string());
@@ -390,6 +476,9 @@ impl Checker {
                     };
                 }
                 if name == "pour" {
+                    if let [Type::Form(_)] = types.as_slice() {
+                        return Err("'pour' can't print a whole form, pick a field".to_string());
+                    }
                     if let [Type::List(_)] = types.as_slice() {
                         return Err("'pour' can't print a whole list, use 'each'".to_string());
                     }
@@ -459,6 +548,9 @@ impl Checker {
                 };
                 if matches!(left, Type::List(_)) {
                     return Err("that operator doesn't work on lists".to_string());
+                }
+                if matches!(left, Type::Form(_)) {
+                    return Err("that operator doesn't work on forms".to_string());
                 }
                 expect(wanted, left, "that operator")?;
                 expect(wanted, right, "that operator")?;
@@ -568,6 +660,20 @@ mod tests {
         assert!(main("pour(count(5))").is_err());
         assert!(main("shift s = \"hi\"\n s[1] = \"a\"").is_err());
         assert!(run("lf text()\nend\nlf main()\nend").is_err());
+    }
+
+    #[test]
+    fn forms_are_checked() {
+        let main = |body: &str| {
+            run(&format!("form P\n hp: int\nend\nlf main()\n {body}\nend"))
+        };
+        assert_eq!(main("shift p = P(1)\n p.hp = p.hp + 1\n pour(p.hp)"), Ok(()));
+        assert!(main("keep p = P(1)\n p.hp = 2").is_err());
+        assert!(main("keep p = P(\"a\")").is_err());
+        assert!(main("keep p = P(1)\n pour(p.mp)").is_err());
+        assert!(main("pour(P(1))").is_err());
+        assert!(main("pour(P(1) == P(1))").is_err());
+        assert!(main("keep x = [P(1)]").is_err());
     }
 
     #[test]

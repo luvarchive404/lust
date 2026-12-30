@@ -299,3 +299,12 @@ fn break_and_continue() {
         &["1", "3", "3", "11", "31"],
     );
 }
+
+#[test]
+fn forms_hold_fields_and_copy() {
+    prints(
+        "forms",
+        "form Player\n name: str\n hp: int\n alive: bool\nend\nlf hurt(p: Player) -> Player\n shift q = p\n q.hp = q.hp - 10\n give q\nend\nlf main()\n keep a = Player(\"Ana\", 100, true)\n keep b = hurt(a)\n pour(a.hp)\n pour(b.hp)\n pour(b.name)\n pour(b.alive)\nend",
+        &["100", "90", "Ana", "true"],
+    );
+}

@@ -1,4 +1,18 @@
 #[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub forms: Vec<Form>,
+    pub functions: Vec<Function>,
+}
+
+/// `form Name`, then one `field: type` per line, then `end`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Form {
+    pub line: usize,
+    pub name: String,
+    pub fields: Vec<Param>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub line: usize,
     pub name: String,
@@ -24,6 +38,7 @@ pub enum StmtKind {
     Declare { name: String, mutable: bool, type_name: Option<String>, value: Expr },
     Assign { name: String, value: Expr },
     AssignItem { name: String, index: Expr, value: Expr },
+    AssignField { name: String, field: String, value: Expr },
     Give(Option<Expr>),
     Break,
     Continue,
@@ -50,6 +65,7 @@ pub enum Expr {
     Name(String),
     List(Vec<Expr>),
     Index { list: Box<Expr>, index: Box<Expr> },
+    Field { value: Box<Expr>, field: String },
     Call { name: String, args: Vec<Expr> },
     Unary { op: UnaryOp, value: Box<Expr> },
     Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },

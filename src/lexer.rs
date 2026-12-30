@@ -4,12 +4,12 @@ pub enum TokenKind {
     Str(String),
     Ident(String),
     // keywords
-    Lf, Keep, Shift, When, OrWhen, Otherwise, While, Each, In, To, Give, End, Break, Continue,
+    Lf, Keep, Shift, When, OrWhen, Otherwise, While, Each, In, To, Give, End, Break, Continue, Form,
     And, Or, Not, True, False,
     // symbols
     Plus, Minus, Star, Slash, Percent,
     Assign, Eq, NotEq, Less, LessEq, Greater, GreaterEq,
-    LParen, RParen, LBracket, RBracket, Comma, Colon, Arrow,
+    LParen, RParen, LBracket, RBracket, Comma, Colon, Arrow, Dot,
     Newline,
     Eof,
 }
@@ -135,6 +135,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
                     (']', _) => (TokenKind::RBracket, 1),
                     (',', _) => (TokenKind::Comma, 1),
                     (':', _) => (TokenKind::Colon, 1),
+                    ('.', _) => (TokenKind::Dot, 1),
                     _ => return Err(error(format!("unexpected character '{c}'"))),
                 };
                 match kind {
@@ -161,6 +162,7 @@ fn keyword_or_ident(word: String) -> TokenKind {
     use TokenKind::*;
     match word.as_str() {
         "lf" => Lf,
+        "form" => Form,
         "keep" => Keep,
         "shift" => Shift,
         "when" => When,

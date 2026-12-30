@@ -11,15 +11,20 @@ pub struct ParseError {
 type Result<T> = std::result::Result<T, ParseError>;
 
 /// `tokens` must come from `lex`, so it always ends with `Eof`.
-pub fn parse(tokens: Vec<Token>) -> Result<Vec<Function>> {
+pub fn parse(tokens: Vec<Token>) -> Result<Program> {
     let mut parser = Parser { tokens, pos: 0 };
+    let mut forms = Vec::new();
     let mut functions = Vec::new();
     parser.eat(&TokenKind::Newline);
     while *parser.peek() != TokenKind::Eof {
-        functions.push(parser.function()?);
+        if *parser.peek() == TokenKind::Form {
+            forms.push(parser.form()?);
+        } else {
+            functions.push(parser.function()?);
+        }
         parser.line_end()?;
     }
-    Ok(functions)
+    Ok(Program { forms, functions })
 }
 
 struct Parser {
@@ -91,6 +96,22 @@ impl Parser {
         } else {
             Err(self.error("a new line"))
         }
+    }
+
+    fn form(&mut self) -> Result<Form> {
+        let line = self.line();
+        self.advance(); // 'form'
+        let name = self.name()?;
+        self.line_end()?;
+        let mut fields = Vec::new();
+        while !self.eat(&TokenKind::End) {
+            let name = self.name()?;
+            self.expect(TokenKind::Colon, "':'")?;
+            let type_name = self.type_name()?;
+            fields.push(Param { name, type_name });
+            self.line_end()?;
+        }
+        Ok(Form { line, name, fields })
     }
 
     fn function(&mut self) -> Result<Function> {
@@ -186,6 +207,13 @@ impl Parser {
                     return Ok(StmtKind::Expr(expr));
                 }
                 match expr {
+                    Expr::Field { value, field } => match *value {
+                        Expr::Name(name) => {
+                            self.advance(); // '='
+                            Ok(StmtKind::AssignField { name, field, value: self.expr()? })
+                        }
+                        _ => Err(self.error("a new line")),
+                    },
                     Expr::Index { list, index } => match *list {
                         Expr::Name(name) => {
                             self.advance(); // '='
@@ -259,10 +287,18 @@ impl Parser {
         Ok(left)
     }
 
-    /// A value followed by any number of `[position]`.
+    /// A value followed by any number of `[position]` or `.field`.
     fn item(&mut self) -> Result<Expr> {
         let mut value = self.primary()?;
-        while self.eat(&TokenKind::LBracket) {
+        loop {
+            if self.eat(&TokenKind::Dot) {
+                let field = self.name()?;
+                value = Expr::Field { value: Box::new(value), field };
+                continue;
+            }
+            if !self.eat(&TokenKind::LBracket) {
+                break;
+            }
             let index = self.expr()?;
             self.expect(TokenKind::RBracket, "']'")?;
             value = Expr::Index { list: Box::new(value), index: Box::new(index) };
@@ -353,7 +389,7 @@ mod tests {
     use crate::lexer::lex;
 
     fn program(source: &str) -> Result<Vec<Function>> {
-        parse(lex(source).unwrap())
+        parse(lex(source).unwrap()).map(|p| p.functions)
     }
 
     #[test]

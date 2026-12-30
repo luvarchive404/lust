@@ -13,6 +13,7 @@ enum Type {
     Bool,
     Nothing,
     List(Item),
+    Form(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,15 +45,17 @@ fn type_of_name(name: &str) -> Type {
     match name {
         "int" => Type::Int,
         "str" => Type::Str,
+        "bool" => Type::Bool,
         "[int]" => Type::List(Item::Int),
         "[str]" => Type::List(Item::Str),
         "[bool]" => Type::List(Item::Bool),
-        _ => Type::Bool,
+        _ => Type::Form(Box::leak(name.to_string().into_boxed_str())),
     }
 }
 
 struct Generator {
     returns: HashMap<String, Type>,
+    forms: HashMap<String, Vec<(String, Type)>>,
     strings: Vec<String>,
     labels: usize,
     // state of the function being generated
@@ -67,8 +70,17 @@ struct Generator {
 }
 
 /// `program` must already have passed `sema::check`.
-pub fn generate(program: &[Function]) -> String {
+pub fn generate(program: &Program) -> String {
+    let forms = program
+        .forms
+        .iter()
+        .map(|form| {
+            let fields = form.fields.iter().map(|f| (f.name.clone(), type_of_name(&f.type_name)));
+            (form.name.clone(), fields.collect())
+        })
+        .collect();
     let returns = program
+        .functions
         .iter()
         .map(|f| {
             let ty = f.return_type.as_deref().map_or(Type::Nothing, type_of_name);
@@ -77,6 +89,7 @@ pub fn generate(program: &[Function]) -> String {
         .collect();
     let mut generator = Generator {
         returns,
+        forms,
         strings: Vec::new(),
         labels: 0,
         code: String::new(),
@@ -88,7 +101,7 @@ pub fn generate(program: &[Function]) -> String {
         loops: Vec::new(),
     };
 
-    let functions: String = program.iter().map(|f| generator.function(f)).collect();
+    let functions: String = program.functions.iter().map(|f| generator.function(f)).collect();
 
     let mut data = String::new();
     let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number", "lust: no item at that position", "lust: random needs the lowest number first"];
@@ -314,6 +327,19 @@ impl Generator {
                 self.line("mov [rax], r10");
                 self.used = before;
             }
+            StmtKind::AssignField { name, field, value } => {
+                let before = self.used;
+                self.expr(value);
+                let item = self.keep_rax();
+                let (form, ty) = self.lookup(name);
+                let (position, _) = self.field(ty, field);
+                self.line(&format!("mov rcx, {}", slot(form)));
+                self.line(&format!("mov rdx, {position}"));
+                self.line("call lust_list_at");
+                self.line(&format!("mov r10, {}", slot(item)));
+                self.line("mov [rax], r10");
+                self.used = before;
+            }
             StmtKind::EachItem { name, list, body } => {
                 let top = self.label();
                 let done = self.label();
@@ -356,6 +382,15 @@ impl Generator {
         }
     }
 
+    /// A form is stored like a list, one item per field. Returns the field's
+    /// position (from 1) and type.
+    fn field(&self, ty: Type, field: &str) -> (usize, Type) {
+        let Type::Form(form) = ty else { unreachable!("checked by sema") };
+        let fields = &self.forms[form];
+        let index = fields.iter().position(|(name, _)| name == field).expect("checked by sema");
+        (index + 1, fields[index].1)
+    }
+
     /// Saves rax in a fresh slot.
     fn keep_rax(&mut self) -> usize {
         let index = self.reserve();
@@ -365,7 +400,7 @@ impl Generator {
 
     /// Every variable has its own list, so storing one copies it.
     fn own_copy(&mut self, ty: Type) {
-        if matches!(ty, Type::List(_)) {
+        if matches!(ty, Type::List(_) | Type::Form(_)) {
             self.line("mov rcx, rax");
             self.line("call lust_list_copy");
         }
@@ -409,6 +444,15 @@ impl Generator {
                     }
                 }
             }
+            Expr::Field { value, field } => {
+                let ty = self.expr(value);
+                let (position, ty) = self.field(ty, field);
+                self.line("mov rcx, rax");
+                self.line(&format!("mov rdx, {position}"));
+                self.line("call lust_list_at");
+                self.line("mov rax, [rax]");
+                ty
+            }
             Expr::Int(n) => {
                 self.line(&format!("mov rax, {n}"));
                 Type::Int
@@ -439,7 +483,13 @@ impl Generator {
                 ty
             }
             Expr::Binary { op, left, right } => self.binary(*op, left, right),
-            Expr::Call { name, args } => self.call(name, args),
+            Expr::Call { name, args } => {
+                if !self.forms.contains_key(name) {
+                    return self.call(name, args);
+                }
+                self.expr(&Expr::List(args.clone()));
+                type_of_name(name)
+            }
         }
     }
 
