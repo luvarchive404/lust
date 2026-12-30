@@ -10,19 +10,53 @@ enum Type {
     Str,
     Bool,
     Nothing,
+    List(Item),
+}
+
+/// What a list can hold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Item {
+    Int,
+    Str,
+    Bool,
+}
+
+impl Item {
+    fn ty(self) -> Type {
+        match self {
+            Item::Int => Type::Int,
+            Item::Str => Type::Str,
+            Item::Bool => Type::Bool,
+        }
+    }
 }
 
 impl Type {
+    fn list_of(item: Type) -> Result<Type, String> {
+        match item {
+            Type::Int => Ok(Type::List(Item::Int)),
+            Type::Str => Ok(Type::List(Item::Str)),
+            Type::Bool => Ok(Type::List(Item::Bool)),
+            _ => Err("a list can only hold int, str or bool".to_string()),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Type::Int => "int",
             Type::Str => "str",
             Type::Bool => "bool",
             Type::Nothing => "nothing",
+            Type::List(Item::Int) => "[int]",
+            Type::List(Item::Str) => "[str]",
+            Type::List(Item::Bool) => "[bool]",
         }
     }
 
     fn from_name(name: &str) -> Result<Type, String> {
+        if let Some(item) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+            return Type::list_of(Type::from_name(item)?);
+        }
         match name {
             "int" => Ok(Type::Int),
             "str" => Ok(Type::Str),
@@ -85,7 +119,7 @@ impl Checker {
                 Some(type_name) => Type::from_name(type_name)?,
                 None => Type::Nothing,
             };
-            if name == "pour" || name == "consume" || name == "number" {
+            if ["pour", "consume", "number", "put", "count"].contains(&name.as_str()) {
                 return Err(format!("'{name}' is built in, pick another name"));
             }
             if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
@@ -172,10 +206,15 @@ impl Checker {
         self.line = Some(statement.line);
         match &statement.kind {
             StmtKind::Declare { name, mutable, type_name, value } => {
-                let ty = self.value(value)?;
-                if let Some(type_name) = type_name {
-                    expect(Type::from_name(type_name)?, ty, &format!("'{name}'"))?;
-                }
+                let ty = match type_name {
+                    Some(type_name) => {
+                        let wanted = Type::from_name(type_name)?;
+                        let found = self.wanted(value, wanted)?;
+                        expect(wanted, found, &format!("'{name}'"))?;
+                        wanted
+                    }
+                    None => self.value(value)?,
+                };
                 self.declare(name, ty, *mutable)
             }
             StmtKind::Assign { name, value } => {
@@ -183,12 +222,29 @@ impl Checker {
                 if !variable.mutable {
                     return Err(format!("'{name}' can't change, declare it with 'shift'"));
                 }
-                let ty = self.value(value)?;
+                let ty = self.wanted(value, variable.ty)?;
                 expect(variable.ty, ty, &format!("'{name}'"))
+            }
+            StmtKind::AssignItem { name, index, value } => {
+                let item = self.changeable_list(name)?;
+                let ty = self.value(index)?;
+                expect(Type::Int, ty, "a position")?;
+                let ty = self.value(value)?;
+                expect(item.ty(), ty, &format!("an item of '{name}'"))
+            }
+            StmtKind::EachItem { name, list, body } => {
+                let item = match self.value(list)? {
+                    Type::List(item) => item,
+                    other => return Err(format!("'each' needs a list, got {}", other.name())),
+                };
+                self.scopes.push(HashMap::new());
+                let result = self.declare(name, item.ty(), false).and_then(|()| self.block(body));
+                self.scopes.pop();
+                result
             }
             StmtKind::Give(value) => {
                 let ty = match value {
-                    Some(value) => self.value(value)?,
+                    Some(value) => self.wanted(value, self.returns)?,
                     None => Type::Nothing,
                 };
                 expect(self.returns, ty, "'give'")
@@ -229,18 +285,81 @@ impl Checker {
         }
     }
 
+    /// Like `value`, but `[]` can take its type from where it is going.
+    fn wanted(&mut self, expr: &Expr, wanted: Type) -> Result<Type, String> {
+        match (expr, wanted) {
+            (Expr::List(items), Type::List(_)) if items.is_empty() => Ok(wanted),
+            _ => self.value(expr),
+        }
+    }
+
+    /// The list called `name`, which must be a `shift` variable.
+    fn changeable_list(&self, name: &str) -> Result<Item, String> {
+        let variable = self.lookup(name)?;
+        let Type::List(item) = variable.ty else {
+            return Err(format!("'{name}' is not a list"));
+        };
+        if !variable.mutable {
+            return Err(format!("'{name}' can't change, declare it with 'shift'"));
+        }
+        Ok(item)
+    }
+
     fn expr(&mut self, expr: &Expr) -> Result<Type, String> {
         match expr {
+            Expr::List(items) => {
+                let Some((first, rest)) = items.split_first() else {
+                    return Err("an empty list needs a type, like 'shift x: [int] = []'".to_string());
+                };
+                let item = self.value(first)?;
+                for other in rest {
+                    let ty = self.value(other)?;
+                    expect(item, ty, "every item in this list")?;
+                }
+                Type::list_of(item)
+            }
+            Expr::Index { list, index } => {
+                let list = self.value(list)?;
+                let Type::List(item) = list else {
+                    return Err(format!("'[ ]' needs a list, got {}", list.name()));
+                };
+                let ty = self.value(index)?;
+                expect(Type::Int, ty, "a position")?;
+                Ok(item.ty())
+            }
             Expr::Int(_) => Ok(Type::Int),
             Expr::Str(_) => Ok(Type::Str),
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Name(name) => Ok(self.lookup(name)?.ty),
             Expr::Call { name, args } => {
+                if name == "put" {
+                    let [Expr::Name(list), value] = args.as_slice() else {
+                        return Err("'put' takes a list's name and what to add".to_string());
+                    };
+                    let item = self.changeable_list(list)?;
+                    let ty = self.value(value)?;
+                    expect(item.ty(), ty, &format!("an item of '{list}'"))?;
+                    return Ok(Type::Nothing);
+                }
+                let params = self.functions.get(name).map(|s| s.params.clone()).unwrap_or_default();
                 let types = args
                     .iter()
-                    .map(|a| self.value(a))
+                    .enumerate()
+                    .map(|(i, a)| match params.get(i) {
+                        Some(&param) => self.wanted(a, param),
+                        None => self.value(a),
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
+                if name == "count" {
+                    return match types.as_slice() {
+                        [Type::List(_)] => Ok(Type::Int),
+                        _ => Err("'count' takes one list".to_string()),
+                    };
+                }
                 if name == "pour" {
+                    if let [Type::List(_)] = types.as_slice() {
+                        return Err("'pour' can't print a whole list, use 'each'".to_string());
+                    }
                     return if types.len() == 1 {
                         Ok(Type::Nothing)
                     } else {
@@ -305,6 +424,9 @@ impl Checker {
                     Less | LessEq | Greater | GreaterEq => (Type::Int, Type::Bool),
                     Add | Sub | Mul | Div | Rem => (Type::Int, Type::Int),
                 };
+                if matches!(left, Type::List(_)) {
+                    return Err("that operator doesn't work on lists".to_string());
+                }
                 expect(wanted, left, "that operator")?;
                 expect(wanted, right, "that operator")?;
                 Ok(result)
@@ -378,6 +500,21 @@ mod tests {
         assert!(run("lf main()\n pour(number(1))\nend").is_err());
         assert!(run("lf main()\n pour(number(\"1\", \"2\"))\nend").is_err());
         assert!(run("lf main()\n pour(number(\"1\", 2, 3))\nend").is_err());
+    }
+
+    #[test]
+    fn lists_are_checked() {
+        let main = |body: &str| run(&format!("lf main()\n {body}\nend"));
+        assert_eq!(main("shift x: [int] = []\n put(x, 1)\n x[1] = count(x)\n x = []"), Ok(()));
+        assert!(main("keep x = [1]\n put(x, 2)").is_err());
+        assert!(main("keep x = [1]\n x[1] = 2").is_err());
+        assert!(main("shift x = [1]\n put(x, \"a\")").is_err());
+        assert!(main("keep x = [1, \"a\"]").is_err());
+        assert!(main("keep x = []").is_err());
+        assert!(main("keep x = [[1]]").is_err());
+        assert!(main("pour([1])").is_err());
+        assert!(main("pour([1] == [1])").is_err());
+        assert!(run("lf put()\nend\nlf main()\nend").is_err());
     }
 
     #[test]

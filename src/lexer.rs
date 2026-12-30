@@ -9,7 +9,7 @@ pub enum TokenKind {
     // symbols
     Plus, Minus, Star, Slash, Percent,
     Assign, Eq, NotEq, Less, LessEq, Greater, GreaterEq,
-    LParen, RParen, Comma, Colon, Arrow,
+    LParen, RParen, LBracket, RBracket, Comma, Colon, Arrow,
     Newline,
     Eof,
 }
@@ -131,13 +131,15 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
                     ('>', _) => (TokenKind::Greater, 1),
                     ('(', _) => (TokenKind::LParen, 1),
                     (')', _) => (TokenKind::RParen, 1),
+                    ('[', _) => (TokenKind::LBracket, 1),
+                    (']', _) => (TokenKind::RBracket, 1),
                     (',', _) => (TokenKind::Comma, 1),
                     (':', _) => (TokenKind::Colon, 1),
                     _ => return Err(error(format!("unexpected character '{c}'"))),
                 };
                 match kind {
-                    TokenKind::LParen => depth += 1,
-                    TokenKind::RParen => depth = depth.saturating_sub(1),
+                    TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                    TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
                     _ => {}
                 }
                 i += length;

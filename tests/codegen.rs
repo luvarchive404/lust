@@ -197,3 +197,52 @@ fn bad_number_without_fallback_stops_the_program() {
     assert_eq!(output.trim_end(), "lust: not a number");
     assert_eq!(code, 1);
 }
+
+#[test]
+fn lists() {
+    prints(
+        "lists",
+        "lf main()\n shift names = [\"Ana\", \"Bo\"]\n put(names, \"Cy\")\n pour(names[1])\n pour(count(names))\n\
+         names[2] = names[3] + \"!\"\n each name in names\n  pour(name)\n end\nend",
+        &["Ana", "3", "Ana", "Cy!", "Cy"],
+    );
+}
+
+#[test]
+fn lists_grow() {
+    prints(
+        "grow",
+        "lf main()\n shift x: [int] = []\n each i in 1 to 1000\n  put(x, i * 2)\n end\n\
+         pour(count(x))\n pour(x[1])\n pour(x[1000])\n shift total = 0\n each n in x\n  total = total + n\n end\n pour(total)\nend",
+        &["1000", "2", "2000", "1001000"],
+    );
+}
+
+#[test]
+fn every_variable_has_its_own_list() {
+    prints(
+        "copies",
+        "lf first(x: [int]) -> int\n shift mine = x\n mine[1] = 99\n give x[1]\nend\n\
+         lf same(x: [int]) -> [int]\n give x\nend\n\
+         lf main()\n shift a = [1, 2]\n keep b = a\n shift c = same(a)\n a[1] = 5\n put(c, 3)\n\
+         pour(b[1])\n pour(count(a))\n pour(c[1])\n pour(first(a))\n pour(a[1])\n\
+         a = c\n put(a, 4)\n pour(count(c))\n\
+         each n in a\n  put(a, n)\n end\n pour(count(a))\n pour(count(same([])))\nend",
+        &["1", "2", "1", "5", "5", "3", "8", "0"],
+    );
+}
+
+#[test]
+fn a_position_outside_the_list_stops_the_program() {
+    for (name, body) in [
+        ("zero", "pour(x[0])"),
+        ("past", "pour(x[3])"),
+        ("negative", "pour(x[-9223372036854775807 - 1])"),
+        ("write", "x[3] = 1"),
+    ] {
+        let source = format!("lf main()\n shift x = [1, 2]\n {body}\n pour(1)\nend");
+        let (output, code) = run(name, &source);
+        assert_eq!(output.trim_end(), "lust: no item at that position", "{body}");
+        assert_eq!(code, 1, "{body}");
+    }
+}

@@ -23,10 +23,12 @@ pub struct Stmt {
 pub enum StmtKind {
     Declare { name: String, mutable: bool, type_name: Option<String>, value: Expr },
     Assign { name: String, value: Expr },
+    AssignItem { name: String, index: Expr, value: Expr },
     Give(Option<Expr>),
     When { branches: Vec<Branch>, otherwise: Vec<Stmt> },
     While { condition: Expr, body: Vec<Stmt> },
     Each { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
+    EachItem { name: String, list: Expr, body: Vec<Stmt> },
     Expr(Expr),
 }
 
@@ -44,6 +46,8 @@ pub enum Expr {
     Str(String),
     Bool(bool),
     Name(String),
+    List(Vec<Expr>),
+    Index { list: Box<Expr>, index: Box<Expr> },
     Call { name: String, args: Vec<Expr> },
     Unary { op: UnaryOp, value: Box<Expr> },
     Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },

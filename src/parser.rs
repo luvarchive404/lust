@@ -75,6 +75,16 @@ impl Parser {
         }
     }
 
+    /// `int`, or `[int]` for a list of them.
+    fn type_name(&mut self) -> Result<String> {
+        if !self.eat(&TokenKind::LBracket) {
+            return self.name();
+        }
+        let item = self.name()?;
+        self.expect(TokenKind::RBracket, "']'")?;
+        Ok(format!("[{item}]"))
+    }
+
     fn line_end(&mut self) -> Result<()> {
         if *self.peek() == TokenKind::Eof || self.eat(&TokenKind::Newline) {
             Ok(())
@@ -92,14 +102,14 @@ impl Parser {
         while !self.eat(&TokenKind::RParen) {
             let name = self.name()?;
             self.expect(TokenKind::Colon, "':'")?;
-            let type_name = self.name()?;
+            let type_name = self.type_name()?;
             params.push(Param { name, type_name });
             if !self.eat(&TokenKind::Comma) {
                 self.expect(TokenKind::RParen, "')' or ','")?;
                 break;
             }
         }
-        let return_type = if self.eat(&TokenKind::Arrow) { Some(self.name()?) } else { None };
+        let return_type = if self.eat(&TokenKind::Arrow) { Some(self.type_name()?) } else { None };
         self.line_end()?;
         let body = self.block()?;
         self.expect(TokenKind::End, "'end'")?;
@@ -146,27 +156,45 @@ impl Parser {
                 self.advance();
                 let name = self.name()?;
                 self.expect(TokenKind::In, "'in'")?;
-                let from = self.expr()?;
-                self.expect(TokenKind::To, "'to'")?;
-                let to = self.expr()?;
+                let first = self.expr()?;
+                // `each i in 1 to 10` counts, `each x in list` walks a list.
+                let to = if self.eat(&TokenKind::To) { Some(self.expr()?) } else { None };
                 self.line_end()?;
                 let body = self.block()?;
                 self.expect(TokenKind::End, "'end'")?;
-                Ok(StmtKind::Each { name, from, to, body })
+                Ok(match to {
+                    Some(to) => StmtKind::Each { name, from: first, to, body },
+                    None => StmtKind::EachItem { name, list: first, body },
+                })
             }
             TokenKind::Ident(_) if self.tokens[self.pos + 1].kind == TokenKind::Assign => {
                 let name = self.name()?;
                 self.advance(); // '='
                 Ok(StmtKind::Assign { name, value: self.expr()? })
             }
-            _ => Ok(StmtKind::Expr(self.expr()?)),
+            _ => {
+                let expr = self.expr()?;
+                if *self.peek() != TokenKind::Assign {
+                    return Ok(StmtKind::Expr(expr));
+                }
+                match expr {
+                    Expr::Index { list, index } => match *list {
+                        Expr::Name(name) => {
+                            self.advance(); // '='
+                            Ok(StmtKind::AssignItem { name, index: *index, value: self.expr()? })
+                        }
+                        _ => Err(self.error("a new line")),
+                    },
+                    _ => Err(self.error("a new line")),
+                }
+            }
         }
     }
 
     fn declare(&mut self, mutable: bool) -> Result<StmtKind> {
         self.advance();
         let name = self.name()?;
-        let type_name = if self.eat(&TokenKind::Colon) { Some(self.name()?) } else { None };
+        let type_name = if self.eat(&TokenKind::Colon) { Some(self.type_name()?) } else { None };
         self.expect(TokenKind::Assign, "'='")?;
         let value = self.expr()?;
         Ok(StmtKind::Declare { name, mutable, type_name, value })
@@ -223,11 +251,26 @@ impl Parser {
         Ok(left)
     }
 
+    /// A value followed by any number of `[position]`.
+    fn item(&mut self) -> Result<Expr> {
+        let mut value = self.primary()?;
+        while self.eat(&TokenKind::LBracket) {
+            let index = self.expr()?;
+            self.expect(TokenKind::RBracket, "']'")?;
+            value = Expr::Index { list: Box::new(value), index: Box::new(index) };
+        }
+        Ok(value)
+    }
+
     fn unary(&mut self) -> Result<Expr> {
         if self.eat(&TokenKind::Minus) {
             let value = Box::new(self.unary()?);
             return Ok(Expr::Unary { op: UnaryOp::Negate, value });
         }
+        self.item()
+    }
+
+    fn primary(&mut self) -> Result<Expr> {
         match self.peek().clone() {
             TokenKind::Int(n) => {
                 self.advance();
@@ -243,6 +286,18 @@ impl Parser {
                 let inner = self.expr()?;
                 self.expect(TokenKind::RParen, "')'")?;
                 Ok(inner)
+            }
+            TokenKind::LBracket => {
+                self.advance();
+                let mut items = Vec::new();
+                while !self.eat(&TokenKind::RBracket) {
+                    items.push(self.expr()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        self.expect(TokenKind::RBracket, "']' or ','")?;
+                        break;
+                    }
+                }
+                Ok(Expr::List(items))
             }
             TokenKind::Ident(name) => {
                 self.advance();

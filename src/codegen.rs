@@ -12,12 +12,41 @@ enum Type {
     Str,
     Bool,
     Nothing,
+    List(Item),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Item {
+    Int,
+    Str,
+    Bool,
+}
+
+impl Item {
+    fn ty(self) -> Type {
+        match self {
+            Item::Int => Type::Int,
+            Item::Str => Type::Str,
+            Item::Bool => Type::Bool,
+        }
+    }
+
+    fn of(ty: Type) -> Item {
+        match ty {
+            Type::Int => Item::Int,
+            Type::Str => Item::Str,
+            _ => Item::Bool,
+        }
+    }
 }
 
 fn type_of_name(name: &str) -> Type {
     match name {
         "int" => Type::Int,
         "str" => Type::Str,
+        "[int]" => Type::List(Item::Int),
+        "[str]" => Type::List(Item::Str),
+        "[bool]" => Type::List(Item::Bool),
         _ => Type::Bool,
     }
 }
@@ -59,7 +88,7 @@ pub fn generate(program: &[Function]) -> String {
     let functions: String = program.iter().map(|f| generator.function(f)).collect();
 
     let mut data = String::new();
-    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number"];
+    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number", "lust: no item at that position"];
     for (i, text) in fixed.iter().enumerate() {
         emit_string(&mut data, &format!("fixed{i}"), text);
     }
@@ -190,14 +219,18 @@ impl Generator {
 
     fn statement(&mut self, statement: &Stmt) {
         match &statement.kind {
-            StmtKind::Declare { name, value, .. } => {
-                let ty = self.expr(value);
+            StmtKind::Declare { name, value, type_name, .. } => {
+                let found = self.expr(value);
+                // `[]` alone doesn't say what it holds, the written type does.
+                let ty = type_name.as_deref().map_or(found, type_of_name);
+                self.own_copy(ty);
                 let index = self.declare(name, ty);
                 self.line(&format!("mov {}, rax", slot(index)));
             }
             StmtKind::Assign { name, value } => {
                 self.expr(value);
-                let (index, _) = self.lookup(name);
+                let (index, ty) = self.lookup(name);
+                self.own_copy(ty);
                 self.line(&format!("mov {}, rax", slot(index)));
             }
             StmtKind::Give(value) => {
@@ -254,14 +287,97 @@ impl Generator {
                 self.place(done);
                 self.scopes.pop();
             }
+            StmtKind::AssignItem { name, index, value } => {
+                let before = self.used;
+                self.expr(index);
+                let position = self.keep_rax();
+                self.expr(value);
+                let item = self.keep_rax();
+                let (list, _) = self.lookup(name);
+                self.line(&format!("mov rcx, {}", slot(list)));
+                self.line(&format!("mov rdx, {}", slot(position)));
+                self.line("call lust_list_at");
+                self.line(&format!("mov r10, {}", slot(item)));
+                self.line("mov [rax], r10");
+                self.used = before;
+            }
+            StmtKind::EachItem { name, list, body } => {
+                let top = self.label();
+                let done = self.label();
+                let Type::List(item) = self.expr(list) else { unreachable!("checked by sema") };
+                // Walk a copy, so adding to the list inside the loop is safe.
+                self.own_copy(Type::List(item));
+                let items = self.keep_rax();
+                self.line("xor eax, eax");
+                let position = self.keep_rax();
+
+                self.scopes.push(HashMap::new());
+                let variable = self.declare(name, item.ty());
+                self.place(top);
+                self.line(&format!("mov rax, {}", slot(position)));
+                self.line(&format!("mov rcx, {}", slot(items)));
+                self.line("cmp rax, [rcx]");
+                self.line(&format!("jge L{done}"));
+                self.line("mov r10, [rcx+16]");
+                self.line("mov rax, [r10+rax*8]");
+                self.line(&format!("mov {}, rax", slot(variable)));
+                self.block(body);
+                self.line(&format!("inc {}", slot(position)));
+                self.line(&format!("jmp L{top}"));
+                self.place(done);
+                self.scopes.pop();
+            }
             StmtKind::Expr(expr) => {
                 self.expr(expr);
             }
         }
     }
 
+    /// Saves rax in a fresh slot.
+    fn keep_rax(&mut self) -> usize {
+        let index = self.reserve();
+        self.line(&format!("mov {}, rax", slot(index)));
+        index
+    }
+
+    /// Every variable has its own list, so storing one copies it.
+    fn own_copy(&mut self, ty: Type) {
+        if matches!(ty, Type::List(_)) {
+            self.line("mov rcx, rax");
+            self.line("call lust_list_copy");
+        }
+    }
+
     fn expr(&mut self, expr: &Expr) -> Type {
         match expr {
+            Expr::List(items) => {
+                let before = self.used;
+                self.line(&format!("mov rcx, {}", items.len()));
+                self.line("call lust_list_new");
+                let list = self.keep_rax();
+                let mut item = Item::Int;
+                for value in items {
+                    item = Item::of(self.expr(value));
+                    self.line("mov rdx, rax");
+                    self.line(&format!("mov rcx, {}", slot(list)));
+                    self.line("call lust_list_put");
+                }
+                self.line(&format!("mov rax, {}", slot(list)));
+                self.used = before;
+                Type::List(item)
+            }
+            Expr::Index { list, index } => {
+                let before = self.used;
+                let Type::List(item) = self.expr(list) else { unreachable!("checked by sema") };
+                let saved = self.keep_rax();
+                self.expr(index);
+                self.line("mov rdx, rax");
+                self.line(&format!("mov rcx, {}", slot(saved)));
+                self.line("call lust_list_at");
+                self.line("mov rax, [rax]");
+                self.used = before;
+                item.ty()
+            }
             Expr::Int(n) => {
                 self.line(&format!("mov rax, {n}"));
                 Type::Int
@@ -399,6 +515,14 @@ impl Generator {
         }
         self.used = before;
 
+        if name == "put" {
+            self.line("call lust_list_put");
+            return Type::Nothing;
+        }
+        if name == "count" {
+            self.line("mov rax, [rcx]");
+            return Type::Int;
+        }
         if name == "consume" {
             self.line("call lust_consume");
             return Type::Str;
@@ -664,6 +788,105 @@ number_bad:
     xor edx, edx
     ret
 lust_number ENDP
+
+lust_bad_position PROC
+    lea rcx, fixed6
+    and rsp, -16
+    sub rsp, 32
+    call lust_pour_str
+    mov ecx, 1
+    call ExitProcess
+lust_bad_position ENDP
+
+; A list is three numbers: how many items, how much room, where they are.
+; rcx = room wanted, gives an empty list
+lust_list_new PROC
+    push rbx
+    push rsi
+    sub rsp, 40
+    mov rsi, rcx
+    cmp rsi, 4
+    jae list_new_sized
+    mov rsi, 4
+list_new_sized:
+    mov ecx, 24
+    call lust_alloc
+    mov rbx, rax
+    lea rcx, [rsi*8]
+    call lust_alloc
+    mov QWORD PTR [rbx], 0
+    mov [rbx+8], rsi
+    mov [rbx+16], rax
+    mov rax, rbx
+    add rsp, 40
+    pop rsi
+    pop rbx
+    ret
+lust_list_new ENDP
+
+; rcx = list, rdx = item to add at the end
+lust_list_put PROC
+    push rbx
+    push rsi
+    sub rsp, 40
+    mov rbx, rcx
+    mov rsi, rdx
+    mov rax, [rbx]
+    cmp rax, [rbx+8]
+    jb list_put_store
+    shl QWORD PTR [rbx+8], 1
+    call GetProcessHeap
+    mov rcx, rax
+    xor edx, edx
+    mov r8, [rbx+16]
+    mov r9, [rbx+8]
+    shl r9, 3
+    call HeapReAlloc
+    test rax, rax
+    jz lust_no_memory
+    mov [rbx+16], rax
+list_put_store:
+    mov rax, [rbx]
+    mov r10, [rbx+16]
+    mov [r10+rax*8], rsi
+    inc QWORD PTR [rbx]
+    add rsp, 40
+    pop rsi
+    pop rbx
+    ret
+lust_list_put ENDP
+
+; rcx = list, rdx = position counting from 1, gives where that item is
+lust_list_at PROC
+    dec rdx
+    ; unsigned, so 0 and below are out of range too
+    cmp rdx, [rcx]
+    jae lust_bad_position
+    mov rax, [rcx+16]
+    lea rax, [rax+rdx*8]
+    ret
+lust_list_at ENDP
+
+; rcx = list, gives a copy
+lust_list_copy PROC
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 32
+    mov rbx, rcx
+    mov rcx, [rbx]
+    call lust_list_new
+    mov rcx, [rbx]
+    mov [rax], rcx
+    mov rsi, [rbx+16]
+    mov rdi, [rax+16]
+    rep movsq
+    add rsp, 32
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+lust_list_copy ENDP
 
 ; rcx = size, gives a new block. Windows frees them all when the program ends.
 lust_alloc PROC

@@ -36,6 +36,10 @@ end
 | `pour` | print |
 | `consume()` | read a line of input |
 | `number(text)` | turn text into an `int` |
+| `[1, 2, 3]` | a list |
+| `put(list, x)` | add to the end of a list |
+| `count(list)` | how many items |
+| `list[1]` | the first item |
 | `keep` / `shift` | immutable / mutable variable |
 | `when` / `orwhen` / `otherwise` | if / else if / else |
 | `each i in 1 to 10` | loop over a range, both ends included |
@@ -62,6 +66,23 @@ end
 ```
 
 Without a fallback, `number(text)` stops the program if the text isn't a number.
+
+## Lists
+
+```
+lf main()
+    shift names = ["Ana", "Bo"]
+    put(names, "Cy")
+    pour(names[1])          -- Ana
+    pour(count(names))      -- 3
+
+    each name in names
+        pour(name)
+    end
+end
+```
+
+Positions start at 1. A list holds `int`, `str` or `bool`, and its type is written `[str]`. Every variable has its own list, so changing one never changes another. An empty list needs its type: `shift scores: [int] = []`.
 
 ## Build and run
 
@@ -94,7 +115,8 @@ obsc run
 
 ## Not there yet
 
-- Lists, structs and modules
+- Lists of lists, and removing items
+- Structs and modules
 
 ## Roadmap
 
@@ -106,7 +128,8 @@ obsc run
 - [x] Code generation tests
 - [x] `obsc`, the project tool (`obsc new`, `obsc run`)
 - [x] String joining, input and text to number
-- [ ] Lists and structs
+- [x] Lists
+- [ ] Structs
 - [ ] `pools` memory model
 - [ ] Language specification v0.1
 - [ ] `drops` (packages), much later
