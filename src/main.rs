@@ -1,8 +1,10 @@
 mod ast;
+mod codegen;
 mod lexer;
 mod parser;
 mod sema;
 
+use std::path::Path;
 use std::{env, fs, process};
 
 fn main() {
@@ -29,7 +31,7 @@ fn main() {
 
     match parser::parse(tokens) {
         Ok(program) => match sema::check(&program) {
-            Ok(()) => println!("{path}: all good"),
+            Ok(()) => build(Path::new(&path), &codegen::generate(&program)),
             Err(message) => {
                 eprintln!("{path}: error: {message}");
                 process::exit(1);
@@ -37,6 +39,45 @@ fn main() {
         },
         Err(error) => {
             eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
+            process::exit(1);
+        }
+    }
+}
+
+/// Writes the assembly, then lets Microsoft's assembler and linker finish the job.
+fn build(source: &Path, assembly: &str) {
+    let asm = source.with_extension("asm");
+    let obj = source.with_extension("obj");
+    let exe = source.with_extension("exe");
+    if let Err(error) = fs::write(&asm, assembly) {
+        eprintln!("error: could not write {}: {error}", asm.display());
+        process::exit(1);
+    }
+
+    run(process::Command::new("ml64")
+        .args(["/nologo", "/quiet", "/c"])
+        .arg(format!("/Fo{}", obj.display()))
+        .arg(&asm));
+    run(process::Command::new("link")
+        .args(["/nologo", "/subsystem:console", "/entry:lust_start"])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&obj)
+        .arg("kernel32.lib"));
+
+    println!("built {}", exe.display());
+}
+
+fn run(command: &mut process::Command) {
+    let tool = command.get_program().to_string_lossy().into_owned();
+    match command.status() {
+        Ok(status) if status.success() => {}
+        Ok(_) => {
+            eprintln!("error: {tool} failed");
+            process::exit(1);
+        }
+        Err(error) => {
+            eprintln!("error: could not start {tool}: {error}");
+            eprintln!("hint: use the 'x64 Native Tools Command Prompt for VS'");
             process::exit(1);
         }
     }
