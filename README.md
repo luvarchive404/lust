@@ -49,7 +49,7 @@ Programs stop with an error on number overflow or division by zero.
 
 You need Windows (x86-64), [Rust](https://rustup.rs), and Visual Studio or its Build Tools with the C++ workload.
 
-Open **x64 Native Tools Command Prompt for VS** (a normal prompt can't find `ml64`), then from the project folder:
+The compiler finds these tools itself, so any terminal works. From the project folder:
 
 ```
 cargo run -- hello.lust
@@ -66,7 +66,7 @@ Install `lust` and `obsc` once, from the Lust folder:
 cargo install --path .
 ```
 
-Then, from any folder in the x64 Native Tools prompt:
+Then, from any folder:
 
 ```
 obsc new myapp

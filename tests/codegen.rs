@@ -1,5 +1,5 @@
 //! Builds real programs with the compiler, runs them and checks what they print.
-//! Needs ml64 and link, so run from the x64 Native Tools Command Prompt.
+//! Needs Visual Studio's C++ tools and a Windows SDK.
 #![cfg(windows)]
 
 use std::process::Command;

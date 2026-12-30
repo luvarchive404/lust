@@ -1,4 +1,4 @@
-//! `obsc new` then `obsc run`. Needs ml64 and link, like the codegen tests.
+//! `obsc new` then `obsc run`. Needs the same tools as the codegen tests.
 #![cfg(windows)]
 
 use std::process::Command;

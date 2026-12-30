@@ -3,6 +3,7 @@ mod codegen;
 mod lexer;
 mod parser;
 mod sema;
+mod toolchain;
 
 use std::path::Path;
 use std::{env, fs, process};
@@ -57,15 +58,16 @@ fn build(source: &Path, assembly: &str) {
         process::exit(1);
     }
 
-    run(process::Command::new("ml64")
+    let tools = toolchain::find();
+    run(process::Command::new(&tools.ml64)
         .args(["/nologo", "/quiet", "/c"])
         .arg(format!("/Fo{}", obj.display()))
         .arg(&asm));
-    run(process::Command::new("link")
+    run(process::Command::new(&tools.link)
         .args(["/nologo", "/subsystem:console", "/entry:lust_start"])
         .arg(format!("/out:{}", exe.display()))
         .arg(&obj)
-        .arg("kernel32.lib"));
+        .arg(&tools.kernel32));
 
     println!("built {}", exe.display());
 }
@@ -80,7 +82,7 @@ fn run(command: &mut process::Command) {
         }
         Err(error) => {
             eprintln!("error: could not start {tool}: {error}");
-            eprintln!("hint: use the 'x64 Native Tools Command Prompt for VS'");
+            eprintln!("hint: install Visual Studio or its Build Tools with the C++ workload");
             process::exit(1);
         }
     }
