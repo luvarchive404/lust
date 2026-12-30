@@ -1,5 +1,4 @@
 <p align="center"><img src="lust-logo.png" width="120" alt="Lust logo"></p>
-# lust
 
 **lust** is a new general-purpose systems programming language. Its compiler will be written in Rust and produce standalone native executables.
 
