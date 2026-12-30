@@ -1,6 +1,7 @@
 mod ast;
 mod lexer;
 mod parser;
+mod sema;
 
 use std::{env, fs, process};
 
@@ -27,7 +28,13 @@ fn main() {
     };
 
     match parser::parse(tokens) {
-        Ok(program) => println!("{program:#?}"),
+        Ok(program) => match sema::check(&program) {
+            Ok(()) => println!("{path}: all good"),
+            Err(message) => {
+                eprintln!("{path}: error: {message}");
+                process::exit(1);
+            }
+        },
         Err(error) => {
             eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
             process::exit(1);
