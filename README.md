@@ -1,26 +1,82 @@
 <p align="center"><img src="lust-wordmark.png" width="430" alt="Lust logo"></p>
 
-**lust** is a new general-purpose systems programming language. Its compiler will be written in Rust and produce standalone native executables.
+**lust** is a new general-purpose systems programming language. Its compiler is written in Rust from scratch, with no LLVM or compiler frameworks, and builds native Windows executables.
 
-> **Status: design stage.** There is no working compiler yet. Everything below is an aim.
+*Simple to write. Powerful to use. Elegant by design.*
 
-## Goals
+> **Status: early.** Small programs compile and run on x86-64 Windows. Many features are still missing.
 
-- Its own syntax, semantics, memory model and identity
-- A hand-written lexer, parser, semantic analyser and code generator
-- No LLVM or other compiler frameworks in the initial implementation
-- Modular, tested and documented
+## A taste
+
+```
+lf add(a: int, b: int) -> int
+    give a + b
+end
+
+lf main()
+    shift total = 0
+    each i in 1 to 10    -- includes 10
+        total = add(total, i)
+    end
+
+    when total > 50
+        pour("big W")
+    otherwise
+        pour(total)
+    end
+end
+```
+
+## The basics
+
+| Write | Meaning |
+|---|---|
+| `lf` | define a function |
+| `give` | return a value |
+| `pour` | print |
+| `keep` / `shift` | immutable / mutable variable |
+| `when` / `orwhen` / `otherwise` | if / else if / else |
+| `each i in 1 to 10` | loop over a range, both ends included |
+| `while` | loop while a condition holds |
+| `end` | close a block |
+| `--` | comment |
+
+Types are `int`, `str` and `bool`. Logic uses `and`, `or`, `not`. A function's return type follows `->`.
+
+Programs stop with an error on number overflow or division by zero.
+
+## Build and run
+
+You need Windows (x86-64), [Rust](https://rustup.rs), and Visual Studio or its Build Tools with the C++ workload.
+
+Open **x64 Native Tools Command Prompt for VS** (a normal prompt can't find `ml64`), then from the project folder:
+
+```
+cargo run -- hello.lust
+hello.exe
+```
+
+Run the compiler's tests with `cargo test`.
+
+## Not there yet
+
+- Line numbers in semantic errors
+- Joining strings and reading input
+- Lists, structs and modules
 
 ## Roadmap
 
+- [x] Lexer, parser and AST
+- [x] Semantic analysis
+- [x] Code generation and first native executable
+- [x] Functions, loops and printing
+- [ ] Line numbers in all errors
+- [ ] Code generation tests
+- [ ] `tide`, the project tool (`tide new`, `tide run`)
+- [ ] Strings, input, lists, structs
+- [ ] `pools` memory model
 - [ ] Language specification v0.1
-- [ ] Lexer and error messages
-- [ ] Parser and AST
-- [ ] Semantic analysis
-- [ ] Code generation and first native executable
-- [ ] Functions, loops and printing
-- [ ] Structs, arrays and pointers
-- [ ] Memory model
+- [ ] `drops` (packages), much later
 
 ## Contributing
 
