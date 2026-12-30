@@ -18,7 +18,7 @@ lf main()
     end
 
     when total > 50
-        pour("big W")
+        pour("Hello, World!")
     otherwise
         pour(total)
     end
