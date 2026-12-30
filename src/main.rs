@@ -1,4 +1,6 @@
+mod ast;
 mod lexer;
+mod parser;
 
 use std::{env, fs, process};
 
@@ -16,12 +18,16 @@ fn main() {
         }
     };
 
-    match lexer::lex(&source) {
-        Ok(tokens) => {
-            for token in tokens {
-                println!("{}:{}  {:?}", token.line, token.col, token.kind);
-            }
+    let tokens = match lexer::lex(&source) {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
+            process::exit(1);
         }
+    };
+
+    match parser::parse(tokens) {
+        Ok(program) => println!("{program:#?}"),
         Err(error) => {
             eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
             process::exit(1);

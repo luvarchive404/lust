@@ -4,7 +4,7 @@ pub enum TokenKind {
     Str(String),
     Ident(String),
     // keywords
-    Func, Let, Var, If, Elif, Else, While, For, In, To, Return, End,
+    Lf, Keep, Shift, When, OrWhen, Otherwise, While, Each, In, To, Give, End,
     And, Or, Not, True, False,
     // symbols
     Plus, Minus, Star, Slash, Percent,
@@ -158,17 +158,17 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
 fn keyword_or_ident(word: String) -> TokenKind {
     use TokenKind::*;
     match word.as_str() {
-        "func" => Func,
-        "let" => Let,
-        "var" => Var,
-        "if" => If,
-        "elif" => Elif,
-        "else" => Else,
+        "lf" => Lf,
+        "keep" => Keep,
+        "shift" => Shift,
+        "when" => When,
+        "orwhen" => OrWhen,
+        "otherwise" => Otherwise,
         "while" => While,
-        "for" => For,
+        "each" => Each,
         "in" => In,
         "to" => To,
-        "return" => Return,
+        "give" => Give,
         "end" => End,
         "and" => And,
         "or" => Or,
@@ -191,8 +191,8 @@ mod tests {
     #[test]
     fn declaration() {
         assert_eq!(
-            kinds("let x = 5 -- hi"),
-            vec![Let, Ident("x".into()), Assign, Int(5), Eof]
+            kinds("keep x = 5 -- hi"),
+            vec![Keep, Ident("x".into()), Assign, Int(5), Eof]
         );
     }
 
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn reports_position_of_bad_character() {
-        let error = lex("let x\n  @").unwrap_err();
+        let error = lex("keep x\n  @").unwrap_err();
         assert_eq!((error.line, error.col), (2, 3));
     }
 }

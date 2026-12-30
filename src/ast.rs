@@ -1,0 +1,48 @@
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Option<String>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Declare { name: String, mutable: bool, type_name: Option<String>, value: Expr },
+    Assign { name: String, value: Expr },
+    Give(Option<Expr>),
+    When { branches: Vec<(Expr, Vec<Stmt>)>, otherwise: Vec<Stmt> },
+    While { condition: Expr, body: Vec<Stmt> },
+    Each { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Int(i64),
+    Str(String),
+    Bool(bool),
+    Name(String),
+    Call { name: String, args: Vec<Expr> },
+    Unary { op: UnaryOp, value: Box<Expr> },
+    Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnaryOp {
+    Negate,
+    Not,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BinaryOp {
+    Or, And,
+    Eq, NotEq, Less, LessEq, Greater, GreaterEq,
+    Add, Sub, Mul, Div, Rem,
+}
