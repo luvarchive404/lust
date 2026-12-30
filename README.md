@@ -37,6 +37,7 @@ end
 | `consume()` | read a line of input |
 | `number(text)` | turn text into an `int` |
 | `[1, 2, 3]` | a list |
+| `form` | group values under one name |
 | `put(list, x)` | add to the end of a list |
 | `count(list)` | how many items |
 | `text(number)` | turn an `int` into text |
@@ -88,6 +89,26 @@ end
 
 Positions start at 1. A list holds `int`, `str` or `bool`, and its type is written `[str]`. Every variable has its own list, so changing one never changes another. An empty list needs its type: `shift scores: [int] = []`.
 
+## Forms
+
+A `form` groups values under one name (other languages call it a struct).
+
+```
+form Player
+    name: str
+    hp: int
+end
+
+lf main()
+    shift p = Player("Ana", 100)    -- values go in field order
+    p.hp = p.hp - 10
+    pour(p.name)    -- Ana
+    pour(p.hp)      -- 90
+end
+```
+
+Fields are `int`, `str` or `bool`. Every variable has its own form, and only a `shift` one can change. Functions can take and give forms.
+
 ## Build and run
 
 You need Windows (x86-64), [Rust](https://rustup.rs), and Visual Studio or its Build Tools with the C++ workload.
@@ -120,7 +141,8 @@ obsc run
 ## Not there yet
 
 - Lists of lists, and removing items
-- Structs and modules
+- Forms or lists inside a form, and lists of forms
+- Modules
 
 ## Roadmap
 
@@ -133,7 +155,7 @@ obsc run
 - [x] `obsc`, the project tool (`obsc new`, `obsc run`)
 - [x] String joining, input and text to number
 - [x] Lists
-- [ ] Structs
+- [x] Forms (structs)
 - [ ] `pools` memory model
 - [ ] Language specification v0.1
 - [ ] `drops` (packages), much later
