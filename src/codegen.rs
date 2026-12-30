@@ -59,7 +59,7 @@ pub fn generate(program: &[Function]) -> String {
     let functions: String = program.iter().map(|f| generator.function(f)).collect();
 
     let mut data = String::new();
-    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero"];
+    let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory"];
     for (i, text) in fixed.iter().enumerate() {
         emit_string(&mut data, &format!("fixed{i}"), text);
     }
@@ -71,7 +71,11 @@ pub fn generate(program: &[Function]) -> String {
         "option casemap:none\n\
          extern GetStdHandle:PROC\n\
          extern WriteFile:PROC\n\
-         extern ExitProcess:PROC\n\n\
+         extern ExitProcess:PROC\n\
+         extern ReadFile:PROC\n\
+         extern GetProcessHeap:PROC\n\
+         extern HeapAlloc:PROC\n\
+         extern HeapReAlloc:PROC\n\n\
          .data\n\
          newline BYTE 10\n\
          {data}\n\
@@ -307,6 +311,13 @@ impl Generator {
         self.line(&format!("mov rax, {}", slot(saved)));
         self.used -= 1;
 
+        if op == Add && kind == Type::Str {
+            self.line("mov rcx, rax");
+            self.line("mov rdx, r10");
+            self.line("call lust_join");
+            return Type::Str;
+        }
+
         let condition = match op {
             Eq => "e",
             NotEq => "ne",
@@ -382,6 +393,10 @@ impl Generator {
         }
         self.used = before;
 
+        if name == "consume" {
+            self.line("call lust_consume");
+            return Type::Str;
+        }
         if name != "pour" {
             self.line(&format!("call lf_{name}"));
             return self.returns[name];
@@ -506,4 +521,124 @@ lust_div_zero PROC
     mov ecx, 1
     call ExitProcess
 lust_div_zero ENDP
+
+lust_no_memory PROC
+    lea rcx, fixed4
+    and rsp, -16
+    sub rsp, 32
+    call lust_pour_str
+    mov ecx, 1
+    call ExitProcess
+lust_no_memory ENDP
+
+; rcx = size, gives a new block. Windows frees them all when the program ends.
+lust_alloc PROC
+    sub rsp, 40
+    mov [rsp+32], rcx
+    call GetProcessHeap
+    mov rcx, rax
+    xor edx, edx
+    mov r8, [rsp+32]
+    call HeapAlloc
+    test rax, rax
+    jz lust_no_memory
+    add rsp, 40
+    ret
+lust_alloc ENDP
+
+; rcx, rdx = strings, gives them joined
+lust_join PROC
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    sub rsp, 40
+    mov rbx, rcx
+    mov r12, rdx
+    mov rcx, [rbx]
+    add rcx, [r12]
+    add rcx, 8
+    call lust_alloc
+    mov rcx, [rbx]
+    add rcx, [r12]
+    mov [rax], rcx
+    lea rdi, [rax+8]
+    lea rsi, [rbx+8]
+    mov rcx, [rbx]
+    rep movsb
+    lea rsi, [r12+8]
+    mov rcx, [r12]
+    rep movsb
+    add rsp, 40
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+lust_join ENDP
+
+; Reads one line, one byte at a time so nothing after it is taken.
+; rbx = string, rsi = length, rdi = room, r12 = input
+lust_consume PROC
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    sub rsp, 56
+    mov ecx, -10
+    call GetStdHandle
+    mov r12, rax
+    mov edi, 64
+    mov ecx, 72
+    call lust_alloc
+    mov rbx, rax
+    xor esi, esi
+consume_next:
+    mov rcx, r12
+    lea rdx, [rsp+48]
+    mov r8d, 1
+    lea r9, [rsp+40]
+    mov QWORD PTR [rsp+32], 0
+    mov QWORD PTR [rsp+40], 0
+    call ReadFile
+    test eax, eax
+    jz consume_end
+    cmp DWORD PTR [rsp+40], 0
+    je consume_end
+    cmp BYTE PTR [rsp+48], 10
+    je consume_end
+    cmp rsi, rdi
+    jb consume_store
+    add rdi, rdi
+    call GetProcessHeap
+    mov rcx, rax
+    xor edx, edx
+    mov r8, rbx
+    lea r9, [rdi+8]
+    call HeapReAlloc
+    test rax, rax
+    jz lust_no_memory
+    mov rbx, rax
+consume_store:
+    mov al, [rsp+48]
+    mov [rbx+rsi+8], al
+    inc rsi
+    jmp consume_next
+consume_end:
+    ; Windows ends lines with 13 10, so drop the 13
+    test rsi, rsi
+    jz consume_done
+    cmp BYTE PTR [rbx+rsi+7], 13
+    jne consume_done
+    dec rsi
+consume_done:
+    mov [rbx], rsi
+    mov rax, rbx
+    add rsp, 56
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+lust_consume ENDP
 "#;

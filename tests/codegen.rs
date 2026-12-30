@@ -2,11 +2,16 @@
 //! Needs Visual Studio's C++ tools and a Windows SDK.
 #![cfg(windows)]
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::{env, fs, process};
 
 /// Returns what the program printed and its exit code.
 fn run(name: &str, source: &str) -> (String, i32) {
+    run_with_input(name, source, "")
+}
+
+fn run_with_input(name: &str, source: &str, input: &str) -> (String, i32) {
     let folder = env::temp_dir().join(format!("lust-test-{}-{name}", process::id()));
     fs::create_dir_all(&folder).unwrap();
     let file = folder.join("test.lust");
@@ -19,7 +24,14 @@ fn run(name: &str, source: &str) -> (String, i32) {
         String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(folder.join("test.exe")).output().unwrap();
+    let mut child = Command::new(folder.join("test.exe"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Dropping the pipe afterwards tells the program there is no more input.
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let ran = child.wait_with_output().unwrap();
     let _ = fs::remove_dir_all(&folder);
     (String::from_utf8(ran.stdout).unwrap(), ran.status.code().unwrap())
 }
@@ -122,4 +134,27 @@ fn dividing_by_zero_stops_the_program() {
         assert_eq!(output.trim_end(), "lust: divided by zero", "{sum}");
         assert_eq!(code, 1, "{sum}");
     }
+}
+
+#[test]
+fn joining_strings() {
+    prints(
+        "join",
+        "lf shout(s: str) -> str\n give s + \"!\"\nend\n\
+         lf main()\n pour(\"a\" + \"b\" + \"c\")\n pour(\"\" + \"\")\n pour(shout(shout(\"hey\")))\n\
+         shift s = \"\"\n each i in 1 to 100\n  s = s + \"x\"\n end\n pour(s)\n pour(\"ab\" + \"c\" == \"abc\")\nend",
+        &["abc", "", "hey!!", &"x".repeat(100), "true"],
+    );
+}
+
+#[test]
+fn consume_reads_one_line_at_a_time() {
+    // Longer than the first block of memory, so it has to grow.
+    let long = "y".repeat(1000);
+    let input = format!("Ana\r\nBo\n\n{long}\nlast");
+    let source = "lf main()\n keep a = consume()\n keep b = consume()\n pour(\"hi \" + a + \" and \" + b)\n\
+                  pour(consume() == \"\")\n pour(consume())\n pour(consume())\n pour(consume() == \"\")\nend";
+    let (output, code) = run_with_input("consume", source, &input);
+    assert_eq!(output.lines().collect::<Vec<_>>(), ["hi Ana and Bo", "true", &long, "last", "true"]);
+    assert_eq!(code, 0);
 }

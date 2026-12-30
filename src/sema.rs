@@ -85,8 +85,8 @@ impl Checker {
                 Some(type_name) => Type::from_name(type_name)?,
                 None => Type::Nothing,
             };
-            if name == "pour" {
-                return Err("'pour' is built in, pick another name".to_string());
+            if name == "pour" || name == "consume" {
+                return Err(format!("'{name}' is built in, pick another name"));
             }
             if self.functions.insert(name.clone(), Signature { params, returns }).is_some() {
                 return Err(format!("'{name}' is defined twice"));
@@ -247,6 +247,13 @@ impl Checker {
                         Err("'pour' takes exactly one thing".to_string())
                     };
                 }
+                if name == "consume" {
+                    return if types.is_empty() {
+                        Ok(Type::Str)
+                    } else {
+                        Err("'consume' takes nothing".to_string())
+                    };
+                }
                 let signature = self
                     .functions
                     .get(name)
@@ -279,6 +286,8 @@ impl Checker {
                 let (wanted, result) = match op {
                     Or | And => (Type::Bool, Type::Bool),
                     Eq | NotEq => (left, Type::Bool),
+                    // `+` also joins two strings.
+                    Add if left == Type::Str => (Type::Str, Type::Str),
                     Less | LessEq | Greater | GreaterEq => (Type::Int, Type::Bool),
                     Add | Sub | Mul | Div | Rem => (Type::Int, Type::Int),
                 };
@@ -337,6 +346,15 @@ mod tests {
         assert_eq!(line_of("lf main()\nend\nlf main()\nend"), Some(3));
         // nothing to point at
         assert_eq!(line_of("lf f()\nend"), None);
+    }
+
+    #[test]
+    fn strings_join_only_with_strings() {
+        assert_eq!(run("lf main()\n keep a = consume() + \"!\"\n pour(a)\nend"), Ok(()));
+        assert!(run("lf main()\n pour(\"a\" + 1)\nend").is_err());
+        assert!(run("lf main()\n pour(\"a\" - \"b\")\nend").is_err());
+        assert!(run("lf main()\n pour(consume(\"a\"))\nend").is_err());
+        assert!(run("lf consume()\nend\nlf main()\nend").is_err());
     }
 
     #[test]

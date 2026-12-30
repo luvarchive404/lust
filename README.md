@@ -34,6 +34,7 @@ end
 | `lf` | define a function |
 | `give` | return a value |
 | `pour` | print |
+| `consume()` | read a line of input |
 | `keep` / `shift` | immutable / mutable variable |
 | `when` / `orwhen` / `otherwise` | if / else if / else |
 | `each i in 1 to 10` | loop over a range, both ends included |
@@ -41,9 +42,19 @@ end
 | `end` | close a block |
 | `--` | comment |
 
-Types are `int`, `str` and `bool`. Logic uses `and`, `or`, `not`. A function's return type follows `->`.
+Types are `int`, `str` and `bool`. Logic uses `and`, `or`, `not`. A function's return type follows `->`. `+` adds numbers and joins strings.
 
 Programs stop with an error on number overflow or division by zero.
+
+## Talking to it
+
+```
+lf main()
+    pour("what's your name?")
+    keep name = consume()
+    pour("hi " + name)
+end
+```
 
 ## Build and run
 
@@ -76,7 +87,7 @@ obsc run
 
 ## Not there yet
 
-- Joining strings and reading input
+- Turning typed text into an `int`
 - Lists, structs and modules
 
 ## Roadmap
@@ -88,7 +99,8 @@ obsc run
 - [x] Line numbers in errors
 - [x] Code generation tests
 - [x] `obsc`, the project tool (`obsc new`, `obsc run`)
-- [ ] Strings, input, lists, structs
+- [x] String joining and input
+- [ ] Lists and structs
 - [ ] `pools` memory model
 - [ ] Language specification v0.1
 - [ ] `drops` (packages), much later
