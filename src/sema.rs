@@ -68,7 +68,7 @@ impl Type {
     }
 }
 
-const BUILT_IN: [&str; 7] = ["pour", "consume", "number", "put", "count", "text", "random"];
+const BUILT_IN: [&str; 8] = ["pour", "consume", "number", "put", "take", "count", "text", "random"];
 
 struct Signature {
     params: Vec<Type>,
@@ -448,6 +448,15 @@ impl Checker {
                     expect(item.ty(), ty, &format!("an item of '{list}'"))?;
                     return Ok(Type::Nothing);
                 }
+                if name == "take" {
+                    let [Expr::Name(list), position] = args.as_slice() else {
+                        return Err("'take' takes a list's name and a position".to_string());
+                    };
+                    let item = self.changeable_list(list)?;
+                    let ty = self.value(position)?;
+                    expect(Type::Int, ty, "a position")?;
+                    return Ok(item.ty());
+                }
                 let params = self.functions.get(name).map(|s| s.params.clone()).unwrap_or_default();
                 let types = args
                     .iter()
@@ -625,6 +634,16 @@ mod tests {
         assert!(run("lf main()\n pour(number(1))\nend").is_err());
         assert!(run("lf main()\n pour(number(\"1\", \"2\"))\nend").is_err());
         assert!(run("lf main()\n pour(number(\"1\", 2, 3))\nend").is_err());
+    }
+
+    #[test]
+    fn take_is_checked() {
+        let main = |body: &str| run(&format!("lf main()\n {body}\nend"));
+        assert_eq!(main("shift x = [\"a\"]\n keep y = take(x, 1)\n pour(y + \"b\")"), Ok(()));
+        assert!(main("keep x = [1]\n take(x, 1)").is_err());
+        assert!(main("shift x = [1]\n take(x)").is_err());
+        assert!(main("shift x = [1]\n take(x, \"a\")").is_err());
+        assert!(main("take([1], 1)").is_err());
     }
 
     #[test]

@@ -308,3 +308,21 @@ fn forms_hold_fields_and_copy() {
         &["100", "90", "Ana", "true"],
     );
 }
+
+#[test]
+fn take_removes_and_gives_back_an_item() {
+    prints(
+        "take",
+        "lf main()\n shift x = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n keep copy = x\n\
+         pour(take(x, 2))\n pour(take(x, count(x)))\n take(x, 1)\n\
+         each s in x\n  pour(s)\n end\n pour(count(copy))\n put(x, \"z\")\n pour(x[3])\nend",
+        &["b", "e", "c", "d", "5", "z"],
+    );
+}
+
+#[test]
+fn taking_from_outside_the_list_stops_the_program() {
+    let (output, code) = run("take_past", "lf main()\n shift x: [int] = []\n take(x, 1)\nend");
+    assert_eq!(output.trim_end(), "lust: no item at that position");
+    assert_eq!(code, 1);
+}

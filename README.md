@@ -40,6 +40,7 @@ end
 | `form` | group values under one name |
 | `put(list, x)` | add to the end of a list |
 | `count(list)` | how many items |
+| `take(list, 2)` | remove the 2nd item and get it back |
 | `text(number)` | turn an `int` into text |
 | `count(word)` / `word[1]` | how many characters / the first one |
 | `random(1, 6)` | a random `int`, both ends included |
@@ -84,6 +85,10 @@ lf main()
     each name in names
         pour(name)
     end
+
+    keep gone = take(names, 2)    -- removes Bo
+    pour(gone)                    -- Bo
+    pour(names[2])                -- Cy
 end
 ```
 
@@ -140,7 +145,7 @@ obsc run
 
 ## Not there yet
 
-- Lists of lists, and removing items
+- Lists of lists
 - Forms or lists inside a form, and lists of forms
 - Modules
 

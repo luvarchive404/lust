@@ -600,6 +600,11 @@ impl Generator {
             self.line("call lust_list_put");
             return Type::Nothing;
         }
+        if name == "take" {
+            self.line("call lust_list_take");
+            let Type::List(item) = kinds[0] else { unreachable!("checked by sema") };
+            return item.ty();
+        }
         if name == "text" {
             self.line("call lust_text");
             return Type::Str;
@@ -1134,6 +1139,26 @@ lust_list_at PROC
     lea rax, [rax+rdx*8]
     ret
 lust_list_at ENDP
+
+; rcx = list, rdx = position counting from 1, removes that item and gives it
+lust_list_take PROC
+    dec rdx
+    cmp rdx, [rcx]
+    jae lust_bad_position
+    mov r10, [rcx+16]
+    mov rax, [r10+rdx*8]
+    dec QWORD PTR [rcx]
+list_take_shift:
+    ; move everything after it one step back
+    cmp rdx, [rcx]
+    jae list_take_done
+    mov r11, [r10+rdx*8+8]
+    mov [r10+rdx*8], r11
+    inc rdx
+    jmp list_take_shift
+list_take_done:
+    ret
+lust_list_take ENDP
 
 ; rcx = list, gives a copy
 lust_list_copy PROC
