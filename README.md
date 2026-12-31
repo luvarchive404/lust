@@ -140,6 +140,8 @@ Copies go all the way down, so changing one variable never changes another.
 
 Split a program across files. `use maths` brings in everything from `maths.lust`, which sits in the same folder as the file you build.
 
+Files can also live in folders: `use tools/maths` reads `maths.lust` inside `tools`. The path always starts from the folder of the file you build, even when the `use` is written in a file that is itself inside a folder.
+
 ```
 -- maths.lust
 lf double(n: int) -> int
@@ -213,10 +215,6 @@ obsc new myapp
 cd myapp
 obsc run
 ```
-
-## Not there yet
-
-- Subfolders for modules
 
 ## Roadmap
 

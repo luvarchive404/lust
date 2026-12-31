@@ -8,7 +8,8 @@ use crate::ast::Program;
 use crate::{hide, lexer, parser};
 
 /// One program made of all the files, plus their paths for error messages.
-/// `use name` means `name.lust`, in the same folder as the file being built.
+/// `use name` means `name.lust`, and `use folder/name` means `folder/name.lust`.
+/// Both start from the folder of the file being built.
 pub fn load(root: &Path) -> Result<(Program, Vec<String>), String> {
     let folder = root.parent().unwrap_or(Path::new(""));
     let mut program = read(root).map_err(|error| error.unwrap_or_else(|reason| {

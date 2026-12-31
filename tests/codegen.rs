@@ -449,3 +449,13 @@ fn pools_free_as_they_go() {
         &["20000000"],
     );
 }
+
+#[test]
+fn modules_can_live_in_folders() {
+    let folder = env::temp_dir().join(format!("lust-test-{}-folders", process::id()));
+    fs::create_dir_all(folder.join("tools").join("more")).unwrap();
+    // Paths start from the main file's folder, even from inside a folder.
+    module("folders", "tools/maths.lust", "use tools/more/twice\nlf four() -> int\n give twice(2)\nend\n");
+    module("folders", "tools/more/twice.lust", "lf twice(n: int) -> int\n give n * 2\nend\n");
+    prints("folders", "use tools/maths\nlf main()\n pour(four())\nend", &["4"]);
+}

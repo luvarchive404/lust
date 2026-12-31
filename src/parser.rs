@@ -21,7 +21,13 @@ pub fn parse(tokens: Vec<Token>) -> Result<Program> {
         if *parser.peek() == TokenKind::Use {
             let line = parser.line();
             parser.advance();
-            uses.push((parser.name()?, line));
+            let mut name = parser.name()?;
+            // `use tools/maths` looks inside the folder `tools`.
+            while *parser.peek() == TokenKind::Slash {
+                parser.advance();
+                name = format!("{name}/{}", parser.name()?);
+            }
+            uses.push((name, line));
         } else {
             let hidden = parser.eat(&TokenKind::Hide);
             if *parser.peek() == TokenKind::Form {
