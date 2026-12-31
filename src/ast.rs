@@ -9,6 +9,8 @@ pub struct Program {
 /// `form Name`, then one `field: type` per line, then `end`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
+    /// Marked `hide`: only its own file can use it.
+    pub hidden: bool,
     /// Which file it came from: 0 is the one being built.
     pub file: usize,
     pub line: usize,
@@ -18,6 +20,8 @@ pub struct Form {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    /// Marked `hide`: only its own file can use it.
+    pub hidden: bool,
     /// Which file it came from: 0 is the one being built.
     pub file: usize,
     pub line: usize,

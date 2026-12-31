@@ -156,7 +156,13 @@ lf main()
 end
 ```
 
-All files share one set of names, so two functions or forms can't be called the same thing.
+Files share their names, so two functions or forms can't be called the same thing, unless they are hidden. Put `hide` before `lf` or `form` to keep it inside its own file:
+
+```
+hide lf helper() -> int
+    give 7
+end
+```
 
 ## Build and run
 
@@ -189,7 +195,7 @@ obsc run
 
 ## Not there yet
 
-- Subfolders for modules, and private functions
+- Subfolders for modules
 
 ## Roadmap
 

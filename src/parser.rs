@@ -22,10 +22,13 @@ pub fn parse(tokens: Vec<Token>) -> Result<Program> {
             let line = parser.line();
             parser.advance();
             uses.push((parser.name()?, line));
-        } else if *parser.peek() == TokenKind::Form {
-            forms.push(parser.form()?);
         } else {
-            functions.push(parser.function()?);
+            let hidden = parser.eat(&TokenKind::Hide);
+            if *parser.peek() == TokenKind::Form {
+                forms.push(Form { hidden, ..parser.form()? });
+            } else {
+                functions.push(Function { hidden, ..parser.function()? });
+            }
         }
         parser.line_end()?;
     }
@@ -116,7 +119,7 @@ impl Parser {
             fields.push(Param { name, type_name });
             self.line_end()?;
         }
-        Ok(Form { file: 0, line, name, fields })
+        Ok(Form { hidden: false, file: 0, line, name, fields })
     }
 
     fn function(&mut self) -> Result<Function> {
@@ -139,7 +142,7 @@ impl Parser {
         self.line_end()?;
         let body = self.block()?;
         self.expect(TokenKind::End, "'end'")?;
-        Ok(Function { file: 0, line, name, params, return_type, body })
+        Ok(Function { hidden: false, file: 0, line, name, params, return_type, body })
     }
 
     fn block(&mut self) -> Result<Vec<Stmt>> {

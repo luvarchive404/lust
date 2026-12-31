@@ -1,5 +1,6 @@
 mod ast;
 mod codegen;
+mod hide;
 mod lexer;
 mod modules;
 mod parser;
@@ -27,9 +28,10 @@ fn main() {
         Ok(()) => build(Path::new(&path), &codegen::generate(&program)),
         Err(error) => {
             let file = &files[error.file];
+            let message = hide::readable(&error.message);
             match error.line {
-                Some(line) => eprintln!("{file}:{line}: error: {}", error.message),
-                None => eprintln!("{file}: error: {}", error.message),
+                Some(line) => eprintln!("{file}:{line}: error: {message}"),
+                None => eprintln!("{file}: error: {message}"),
             }
             process::exit(1);
         }

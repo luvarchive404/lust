@@ -391,3 +391,25 @@ fn module_mistakes_name_the_right_file() {
     }
     let _ = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn hidden_names_stay_in_their_file() {
+    module("hidden", "one.lust", "hide form Box\n n: int\nend\nhide lf secret() -> int\n keep b: [Box] = [Box(1)]\n give b[1].n\nend\nlf first() -> int\n give secret()\nend\n");
+    module("hidden", "two.lust", "hide lf secret() -> int\n give 2\nend\nlf second() -> int\n give secret()\nend\n");
+    prints(
+        "hidden",
+        "use one\nuse two\nlf main()\n pour(first())\n pour(second())\nend",
+        &["1", "2"],
+    );
+}
+
+#[test]
+fn a_hidden_name_cannot_be_used_from_outside() {
+    module("outside", "one.lust", "hide lf secret()\nend\n");
+    let folder = env::temp_dir().join(format!("lust-test-{}-outside", process::id()));
+    fs::write(folder.join("test.lust"), "use one\nlf main()\n secret()\nend").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_lust")).arg(folder.join("test.lust")).output().unwrap();
+    let errors = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success() && errors.contains("no lf called 'secret'"), "{errors}");
+    let _ = fs::remove_dir_all(&folder);
+}

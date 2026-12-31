@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::ast::Program;
-use crate::{lexer, parser};
+use crate::{hide, lexer, parser};
 
 /// One program made of all the files, plus their paths for error messages.
 /// `use name` means `name.lust`, in the same folder as the file being built.
@@ -14,6 +14,7 @@ pub fn load(root: &Path) -> Result<(Program, Vec<String>), String> {
     let mut program = read(root).map_err(|error| error.unwrap_or_else(|reason| {
         format!("error: could not read {}: {reason}", root.display())
     }))?;
+    hide::apply(&mut program, 0);
     let mut files = vec![root.display().to_string()];
     // Each file is read once, so two files can safely use each other.
     let mut seen = HashSet::new();
@@ -36,6 +37,7 @@ pub fn load(root: &Path) -> Result<(Program, Vec<String>), String> {
         }))?;
         let file = files.len();
         files.push(path.display().to_string());
+        hide::apply(&mut module, file);
         waiting.extend(wanted(&module, &files[file]));
         module.forms.iter_mut().for_each(|form| form.file = file);
         module.functions.iter_mut().for_each(|function| function.file = file);

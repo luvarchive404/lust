@@ -4,7 +4,7 @@ pub enum TokenKind {
     Str(String),
     Ident(String),
     // keywords
-    Lf, Keep, Shift, When, OrWhen, Otherwise, While, Each, In, To, Give, End, Break, Continue, Form, Use,
+    Lf, Keep, Shift, When, OrWhen, Otherwise, While, Each, In, To, Give, End, Break, Continue, Form, Use, Hide,
     And, Or, Not, True, False,
     // symbols
     Plus, Minus, Star, Slash, Percent,
@@ -164,6 +164,7 @@ fn keyword_or_ident(word: String) -> TokenKind {
         "lf" => Lf,
         "form" => Form,
         "use" => Use,
+        "hide" => Hide,
         "keep" => Keep,
         "shift" => Shift,
         "when" => When,
