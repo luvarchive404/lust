@@ -37,8 +37,8 @@ pub struct Stmt {
 pub enum StmtKind {
     Declare { name: String, mutable: bool, type_name: Option<String>, value: Expr },
     Assign { name: String, value: Expr },
-    AssignItem { name: String, index: Expr, value: Expr },
-    AssignField { name: String, field: String, value: Expr },
+    /// `list[1] = x`, `player.hp = 1`, or any chain of those.
+    AssignPlace { target: Expr, value: Expr },
     Give(Option<Expr>),
     Break,
     Continue,

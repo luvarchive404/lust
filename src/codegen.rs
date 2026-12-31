@@ -12,43 +12,18 @@ enum Type {
     Str,
     Bool,
     Nothing,
-    List(Item),
+    List(&'static Type),
     Form(&'static str),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Item {
-    Int,
-    Str,
-    Bool,
-}
-
-impl Item {
-    fn ty(self) -> Type {
-        match self {
-            Item::Int => Type::Int,
-            Item::Str => Type::Str,
-            Item::Bool => Type::Bool,
-        }
-    }
-
-    fn of(ty: Type) -> Item {
-        match ty {
-            Type::Int => Item::Int,
-            Type::Str => Item::Str,
-            _ => Item::Bool,
-        }
-    }
-}
-
 fn type_of_name(name: &str) -> Type {
+    if let Some(item) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        return Type::List(Box::leak(Box::new(type_of_name(item))));
+    }
     match name {
         "int" => Type::Int,
         "str" => Type::Str,
         "bool" => Type::Bool,
-        "[int]" => Type::List(Item::Int),
-        "[str]" => Type::List(Item::Str),
-        "[bool]" => Type::List(Item::Bool),
         _ => Type::Form(Box::leak(name.to_string().into_boxed_str())),
     }
 }
@@ -57,6 +32,8 @@ struct Generator {
     returns: HashMap<String, Type>,
     forms: HashMap<String, Vec<(String, Type)>>,
     strings: Vec<String>,
+    /// Types that need their own deep copy routine, numbered by position.
+    copies: Vec<Type>,
     labels: usize,
     // state of the function being generated
     code: String,
@@ -91,6 +68,7 @@ pub fn generate(program: &Program) -> String {
         returns,
         forms,
         strings: Vec::new(),
+        copies: Vec::new(),
         labels: 0,
         code: String::new(),
         scopes: Vec::new(),
@@ -102,6 +80,8 @@ pub fn generate(program: &Program) -> String {
     };
 
     let functions: String = program.functions.iter().map(|f| generator.function(f)).collect();
+
+    let copies = generator.copy_routines();
 
     let mut data = String::new();
     let fixed = ["true", "false", "lust: number overflow", "lust: divided by zero", "lust: out of memory", "lust: not a number", "lust: no item at that position", "lust: random needs the lowest number first"];
@@ -134,6 +114,7 @@ pub fn generate(program: &Program) -> String {
          {data}\n\
          .code\n\
          {RUNTIME}\n\
+         {copies}\
          {functions}\
          END\n"
     )
@@ -313,29 +294,12 @@ impl Generator {
                 self.place(done);
                 self.scopes.pop();
             }
-            StmtKind::AssignItem { name, index, value } => {
+            StmtKind::AssignPlace { target, value } => {
                 let before = self.used;
-                self.expr(index);
-                let position = self.keep_rax();
-                self.expr(value);
+                let ty = self.expr(value);
+                self.copy_if_shared(value, ty);
                 let item = self.keep_rax();
-                let (list, _) = self.lookup(name);
-                self.line(&format!("mov rcx, {}", slot(list)));
-                self.line(&format!("mov rdx, {}", slot(position)));
-                self.line("call lust_list_at");
-                self.line(&format!("mov r10, {}", slot(item)));
-                self.line("mov [rax], r10");
-                self.used = before;
-            }
-            StmtKind::AssignField { name, field, value } => {
-                let before = self.used;
-                self.expr(value);
-                let item = self.keep_rax();
-                let (form, ty) = self.lookup(name);
-                let (position, _) = self.field(ty, field);
-                self.line(&format!("mov rcx, {}", slot(form)));
-                self.line(&format!("mov rdx, {position}"));
-                self.line("call lust_list_at");
+                self.address(target);
                 self.line(&format!("mov r10, {}", slot(item)));
                 self.line("mov [rax], r10");
                 self.used = before;
@@ -351,7 +315,7 @@ impl Generator {
                 let position = self.keep_rax();
 
                 self.scopes.push(HashMap::new());
-                let variable = self.declare(name, item.ty());
+                let variable = self.declare(name, *item);
                 self.place(top);
                 self.line(&format!("mov rax, {}", slot(position)));
                 self.line(&format!("mov rcx, {}", slot(items)));
@@ -398,11 +362,121 @@ impl Generator {
         index
     }
 
-    /// Every variable has its own list, so storing one copies it.
+    /// Every variable has its own list or form, so storing one copies it,
+    /// along with every list and form inside it.
     fn own_copy(&mut self, ty: Type) {
         if matches!(ty, Type::List(_) | Type::Form(_)) {
             self.line("mov rcx, rax");
-            self.line("call lust_list_copy");
+            let routine = self.copier(ty);
+            self.line(&format!("call {routine}"));
+        }
+    }
+
+    /// Like `own_copy`, but a list written right there is already new.
+    fn copy_if_shared(&mut self, value: &Expr, ty: Type) {
+        if !matches!(value, Expr::List(_)) {
+            self.own_copy(ty);
+        }
+    }
+
+    /// The lists and forms stored directly inside `ty`, as (position, type).
+    /// A list's items all share one type, so it has no positions.
+    fn inner(&self, ty: Type) -> Vec<(Option<usize>, Type)> {
+        let nested = |ty: &Type| matches!(ty, Type::List(_) | Type::Form(_));
+        match ty {
+            Type::List(item) if nested(item) => vec![(None, *item)],
+            Type::Form(form) => self.forms[form]
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, ty))| nested(ty))
+                .map(|(i, (_, ty))| (Some(i), *ty))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The routine that copies a `ty`.
+    fn copier(&mut self, ty: Type) -> String {
+        if self.inner(ty).is_empty() {
+            return "lust_list_copy".to_string();
+        }
+        let index = self.copies.iter().position(|&other| other == ty).unwrap_or_else(|| {
+            self.copies.push(ty);
+            self.copies.len() - 1
+        });
+        format!("copy_{index}")
+    }
+
+    /// Copies the outer layer, then swaps each thing inside for a copy of it.
+    fn copy_routines(&mut self) -> String {
+        let mut out = String::new();
+        let mut index = 0;
+        // Writing one routine can ask for more, so the list grows as we go.
+        while index < self.copies.len() {
+            self.code.clear();
+            for (position, ty) in self.inner(self.copies[index]) {
+                let routine = self.copier(ty);
+                match position {
+                    Some(position) => {
+                        let offset = 8 * position;
+                        self.line("mov r10, [rbx+16]");
+                        self.line(&format!("mov rcx, [r10+{offset}]"));
+                        self.line(&format!("call {routine}"));
+                        self.line("mov r10, [rbx+16]");
+                        self.line(&format!("mov [r10+{offset}], rax"));
+                    }
+                    None => {
+                        let top = self.label();
+                        let done = self.label();
+                        self.line("xor esi, esi");
+                        self.place(top);
+                        self.line("cmp rsi, [rbx]");
+                        self.line(&format!("jge L{done}"));
+                        self.line("mov r10, [rbx+16]");
+                        self.line("mov rcx, [r10+rsi*8]");
+                        self.line(&format!("call {routine}"));
+                        self.line("mov r10, [rbx+16]");
+                        self.line("mov [r10+rsi*8], rax");
+                        self.line("inc rsi");
+                        self.line(&format!("jmp L{top}"));
+                        self.place(done);
+                    }
+                }
+            }
+            writeln!(
+                out,
+                "copy_{index} PROC\n    push rbx\n    push rsi\n    sub rsp, 40\n    call lust_list_copy\n    mov rbx, rax\n{}    mov rax, rbx\n    add rsp, 40\n    pop rsi\n    pop rbx\n    ret\ncopy_{index} ENDP\n",
+                self.code
+            )
+            .unwrap();
+            index += 1;
+        }
+        out
+    }
+
+    /// Leaves in rax where an item or field is kept, and gives its type.
+    fn address(&mut self, place: &Expr) -> Type {
+        match place {
+            Expr::Index { list, index } => {
+                let before = self.used;
+                let Type::List(item) = self.expr(list) else { unreachable!("checked by sema") };
+                let saved = self.keep_rax();
+                self.expr(index);
+                self.line("mov rdx, rax");
+                self.line(&format!("mov rcx, {}", slot(saved)));
+                self.line("call lust_list_at");
+                self.used = before;
+                *item
+            }
+            Expr::Field { value, field } => {
+                let ty = self.expr(value);
+                let (position, ty) = self.field(ty, field);
+                self.line("mov rcx, rax");
+                self.line(&format!("mov rdx, {position}"));
+                self.line("call lust_list_at");
+                ty
+            }
+            _ => unreachable!("checked by sema"),
         }
     }
 
@@ -413,18 +487,22 @@ impl Generator {
                 self.line(&format!("mov rcx, {}", items.len()));
                 self.line("call lust_list_new");
                 let list = self.keep_rax();
-                let mut item = Item::Int;
+                let mut first = None;
                 for value in items {
-                    item = Item::of(self.expr(value));
+                    let ty = self.expr(value);
+                    first.get_or_insert(ty);
+                    self.copy_if_shared(value, ty);
                     self.line("mov rdx, rax");
                     self.line(&format!("mov rcx, {}", slot(list)));
                     self.line("call lust_list_put");
                 }
                 self.line(&format!("mov rax, {}", slot(list)));
                 self.used = before;
-                Type::List(item)
+                // `[]` gets its real type from where it is going.
+                Type::List(Box::leak(Box::new(first.unwrap_or(Type::Int))))
             }
             Expr::Index { list, index } => {
+                // A character of a str is made fresh, a list item is looked up.
                 let before = self.used;
                 let kind = self.expr(list);
                 let saved = self.keep_rax();
@@ -436,7 +514,7 @@ impl Generator {
                     Type::List(item) => {
                         self.line("call lust_list_at");
                         self.line("mov rax, [rax]");
-                        item.ty()
+                        *item
                     }
                     _ => {
                         self.line("call lust_str_at");
@@ -444,12 +522,8 @@ impl Generator {
                     }
                 }
             }
-            Expr::Field { value, field } => {
-                let ty = self.expr(value);
-                let (position, ty) = self.field(ty, field);
-                self.line("mov rcx, rax");
-                self.line(&format!("mov rdx, {position}"));
-                self.line("call lust_list_at");
+            Expr::Field { .. } => {
+                let ty = self.address(expr);
                 self.line("mov rax, [rax]");
                 ty
             }
@@ -576,6 +650,18 @@ impl Generator {
     fn call(&mut self, name: &str, args: &[Expr]) -> Type {
         // Work out every argument first, so inner calls can't clobber registers.
         let before = self.used;
+        if name == "put" {
+            // The new item first, in case working it out changes the list.
+            let ty = self.expr(&args[1]);
+            self.copy_if_shared(&args[1], ty);
+            let item = self.keep_rax();
+            self.expr(&args[0]);
+            self.line("mov rcx, rax");
+            self.line(&format!("mov rdx, {}", slot(item)));
+            self.line("call lust_list_put");
+            self.used = before;
+            return Type::Nothing;
+        }
         let mut saved = Vec::new();
         let mut kinds = Vec::new();
         for arg in args {
@@ -596,14 +682,10 @@ impl Generator {
         }
         self.used = before;
 
-        if name == "put" {
-            self.line("call lust_list_put");
-            return Type::Nothing;
-        }
         if name == "take" {
             self.line("call lust_list_take");
             let Type::List(item) = kinds[0] else { unreachable!("checked by sema") };
-            return item.ty();
+            return *item;
         }
         if name == "text" {
             self.line("call lust_text");

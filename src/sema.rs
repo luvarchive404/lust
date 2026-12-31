@@ -1,6 +1,6 @@
 //! Semantic analysis: checks names, types and mutability.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 
@@ -10,36 +10,14 @@ enum Type {
     Str,
     Bool,
     Nothing,
-    List(Item),
+    List(&'static Type),
     Form(&'static str),
 }
 
-/// What a list can hold.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Item {
-    Int,
-    Str,
-    Bool,
-}
-
-impl Item {
-    fn ty(self) -> Type {
-        match self {
-            Item::Int => Type::Int,
-            Item::Str => Type::Str,
-            Item::Bool => Type::Bool,
-        }
-    }
-}
-
 impl Type {
-    fn list_of(item: Type) -> Result<Type, String> {
-        match item {
-            Type::Int => Ok(Type::List(Item::Int)),
-            Type::Str => Ok(Type::List(Item::Str)),
-            Type::Bool => Ok(Type::List(Item::Bool)),
-            _ => Err("a list can only hold int, str or bool".to_string()),
-        }
+    fn list_of(item: Type) -> Type {
+        // Lives as long as the compiler runs, which keeps `Type` easy to copy.
+        Type::List(Box::leak(Box::new(item)))
     }
 
     fn name(self) -> &'static str {
@@ -48,22 +26,8 @@ impl Type {
             Type::Str => "str",
             Type::Bool => "bool",
             Type::Nothing => "nothing",
-            Type::List(Item::Int) => "[int]",
-            Type::List(Item::Str) => "[str]",
-            Type::List(Item::Bool) => "[bool]",
+            Type::List(item) => Box::leak(format!("[{}]", item.name()).into_boxed_str()),
             Type::Form(name) => name,
-        }
-    }
-
-    fn from_name(name: &str) -> Result<Type, String> {
-        if let Some(item) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
-            return Type::list_of(Type::from_name(item)?);
-        }
-        match name {
-            "int" => Ok(Type::Int),
-            "str" => Ok(Type::Str),
-            "bool" => Ok(Type::Bool),
-            _ => Err(format!("unknown type '{name}'")),
         }
     }
 }
@@ -115,13 +79,22 @@ pub fn check(program: &Program) -> Result<(), SemaError> {
 
 impl Checker {
     fn type_of(&self, name: &str) -> Result<Type, String> {
-        match self.forms.get_key_value(name) {
-            Some((&form, _)) => Ok(Type::Form(form)),
-            None => Type::from_name(name),
+        if let Some(item) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+            return Ok(Type::list_of(self.type_of(item)?));
+        }
+        match name {
+            "int" => Ok(Type::Int),
+            "str" => Ok(Type::Str),
+            "bool" => Ok(Type::Bool),
+            _ => match self.forms.get_key_value(name) {
+                Some((&form, _)) => Ok(Type::Form(form)),
+                None => Err(format!("unknown type '{name}'")),
+            },
         }
     }
 
-    fn add_form(&mut self, form: &Form) -> Result<(), String> {
+    /// Notes the form's name first, so fields can use forms written later.
+    fn name_form(&mut self, form: &Form) -> Result<(), String> {
         let name = &form.name;
         if BUILT_IN.contains(&name.as_str()) || ["int", "str", "bool"].contains(&name.as_str()) {
             return Err(format!("'{name}' is built in, pick another name"));
@@ -129,23 +102,37 @@ impl Checker {
         if form.fields.is_empty() {
             return Err(format!("form '{name}' needs at least one field"));
         }
+        let key: &'static str = Box::leak(name.clone().into_boxed_str());
+        if self.forms.insert(key, Vec::new()).is_some() {
+            return Err(format!("'{name}' is defined twice"));
+        }
+        Ok(())
+    }
+
+    fn add_fields(&mut self, form: &Form) -> Result<(), String> {
+        let name = &form.name;
         let mut fields: Vec<(String, Type)> = Vec::new();
         for field in &form.fields {
             if fields.iter().any(|(other, _)| *other == field.name) {
                 return Err(format!("'{}' is in form '{name}' twice", field.name));
             }
-            let ty = Type::from_name(&field.type_name)
-                .ok()
-                .filter(|ty| matches!(ty, Type::Int | Type::Str | Type::Bool))
-                .ok_or_else(|| "a form field can only be int, str or bool".to_string())?;
-            fields.push((field.name.clone(), ty));
+            fields.push((field.name.clone(), self.type_of(&field.type_name)?));
         }
-        // Lives as long as the compiler runs, which keeps `Type` easy to copy.
-        let key: &'static str = Box::leak(name.clone().into_boxed_str());
-        if self.forms.insert(key, fields).is_some() {
-            return Err(format!("'{name}' is defined twice"));
-        }
+        *self.forms.get_mut(name.as_str()).expect("named already") = fields;
         Ok(())
+    }
+
+    /// Whether a value of type `ty` can have the form `target` somewhere inside.
+    fn holds(&self, ty: Type, target: &str, seen: &mut HashSet<&'static str>) -> bool {
+        match ty {
+            Type::List(item) => self.holds(*item, target, seen),
+            Type::Form(form) => {
+                form == target
+                    || (seen.insert(form)
+                        && self.forms[form].iter().any(|(_, ty)| self.holds(*ty, target, seen)))
+            }
+            _ => false,
+        }
     }
 
     /// Where `field` sits in the form, and its type.
@@ -163,7 +150,19 @@ impl Checker {
     fn program(&mut self, program: &Program) -> Result<(), String> {
         for form in &program.forms {
             self.line = Some(form.line);
-            self.add_form(form)?;
+            self.name_form(form)?;
+        }
+        for form in &program.forms {
+            self.line = Some(form.line);
+            self.add_fields(form)?;
+        }
+        for form in &program.forms {
+            self.line = Some(form.line);
+            let name = form.name.as_str();
+            let mut seen = HashSet::new();
+            if self.forms[name].iter().any(|(_, ty)| self.holds(*ty, name, &mut seen)) {
+                return Err(format!("form '{name}' can't contain itself"));
+            }
         }
         let program = &program.functions;
         // Collect signatures first, so functions can be called before they are written.
@@ -297,29 +296,18 @@ impl Checker {
                 let ty = self.wanted(value, variable.ty)?;
                 expect(variable.ty, ty, &format!("'{name}'"))
             }
-            StmtKind::AssignItem { name, index, value } => {
-                let item = self.changeable_list(name)?;
-                let ty = self.value(index)?;
-                expect(Type::Int, ty, "a position")?;
-                let ty = self.value(value)?;
-                expect(item.ty(), ty, &format!("an item of '{name}'"))
-            }
-            StmtKind::AssignField { name, field, value } => {
-                let variable = self.lookup(name)?;
-                let wanted = self.field(variable.ty, field)?;
-                if !variable.mutable {
-                    return Err(format!("'{name}' can't change, declare it with 'shift'"));
-                }
-                let ty = self.value(value)?;
-                expect(wanted, ty, &format!("'{name}.{field}'"))
+            StmtKind::AssignPlace { target, value } => {
+                let wanted = self.place(target)?;
+                let ty = self.wanted(value, wanted)?;
+                expect(wanted, ty, "that spot")
             }
             StmtKind::EachItem { name, list, body } => {
                 let item = match self.value(list)? {
-                    Type::List(item) => item,
+                    Type::List(item) => *item,
                     other => return Err(format!("'each' needs a list, got {}", other.name())),
                 };
                 self.scopes.push(HashMap::new());
-                let result = self.declare(name, item.ty(), false).and_then(|()| self.loop_block(body));
+                let result = self.declare(name, item, false).and_then(|()| self.loop_block(body));
                 self.scopes.pop();
                 result
             }
@@ -374,21 +362,43 @@ impl Checker {
     /// Like `value`, but `[]` can take its type from where it is going.
     fn wanted(&mut self, expr: &Expr, wanted: Type) -> Result<Type, String> {
         match (expr, wanted) {
-            (Expr::List(items), Type::List(_)) if items.is_empty() => Ok(wanted),
+            (Expr::List(items), Type::List(item)) => {
+                for value in items {
+                    let ty = self.wanted(value, *item)?;
+                    expect(*item, ty, "every item in this list")?;
+                }
+                Ok(wanted)
+            }
             _ => self.value(expr),
         }
     }
 
-    /// The list called `name`, which must be a `shift` variable.
-    fn changeable_list(&self, name: &str) -> Result<Item, String> {
-        let variable = self.lookup(name)?;
-        let Type::List(item) = variable.ty else {
-            return Err(format!("'{name}' is not a list"));
-        };
-        if !variable.mutable {
-            return Err(format!("'{name}' can't change, declare it with 'shift'"));
+    /// The type of something that is about to change. It has to start at a
+    /// `shift` variable, like `team` in `team[1].hp`.
+    fn place(&mut self, expr: &Expr) -> Result<Type, String> {
+        match expr {
+            Expr::Name(name) => {
+                let variable = self.lookup(name)?;
+                if !variable.mutable {
+                    return Err(format!("'{name}' can't change, declare it with 'shift'"));
+                }
+                Ok(variable.ty)
+            }
+            Expr::Index { list, index } => {
+                let item = match self.place(list)? {
+                    Type::List(item) => *item,
+                    other => return Err(format!("only a list's items can change, got {}", other.name())),
+                };
+                let ty = self.value(index)?;
+                expect(Type::Int, ty, "a position")?;
+                Ok(item)
+            }
+            Expr::Field { value, field } => {
+                let ty = self.place(value)?;
+                self.field(ty, field)
+            }
+            _ => Err("only something kept in a variable can change".to_string()),
         }
-        Ok(item)
     }
 
     fn expr(&mut self, expr: &Expr) -> Result<Type, String> {
@@ -399,16 +409,16 @@ impl Checker {
                 };
                 let item = self.value(first)?;
                 for other in rest {
-                    let ty = self.value(other)?;
+                    let ty = self.wanted(other, item)?;
                     expect(item, ty, "every item in this list")?;
                 }
-                Type::list_of(item)
+                Ok(Type::list_of(item))
             }
             Expr::Index { list, index } => {
                 let list = self.value(list)?;
                 // A character of a str is itself a str.
                 let item = match list {
-                    Type::List(item) => item.ty(),
+                    Type::List(item) => *item,
                     Type::Str => Type::Str,
                     other => {
                         return Err(format!("'[ ]' needs a list or str, got {}", other.name()))
@@ -434,28 +444,32 @@ impl Checker {
                         return Err(format!("'{form}' has {} fields, got {}", fields.len(), args.len()));
                     }
                     for ((field, wanted), value) in fields.iter().zip(args) {
-                        let ty = self.value(value)?;
+                        let ty = self.wanted(value, *wanted)?;
                         expect(*wanted, ty, &format!("'{form}.{field}'"))?;
                     }
                     return Ok(Type::Form(form));
                 }
                 if name == "put" {
-                    let [Expr::Name(list), value] = args.as_slice() else {
-                        return Err("'put' takes a list's name and what to add".to_string());
+                    let [list, value] = args.as_slice() else {
+                        return Err("'put' takes a list and what to add".to_string());
                     };
-                    let item = self.changeable_list(list)?;
-                    let ty = self.value(value)?;
-                    expect(item.ty(), ty, &format!("an item of '{list}'"))?;
+                    let Type::List(item) = self.place(list)? else {
+                        return Err("'put' needs a list".to_string());
+                    };
+                    let ty = self.wanted(value, *item)?;
+                    expect(*item, ty, "an item of that list")?;
                     return Ok(Type::Nothing);
                 }
                 if name == "take" {
-                    let [Expr::Name(list), position] = args.as_slice() else {
-                        return Err("'take' takes a list's name and a position".to_string());
+                    let [list, position] = args.as_slice() else {
+                        return Err("'take' takes a list and a position".to_string());
                     };
-                    let item = self.changeable_list(list)?;
+                    let Type::List(item) = self.place(list)? else {
+                        return Err("'take' needs a list".to_string());
+                    };
                     let ty = self.value(position)?;
                     expect(Type::Int, ty, "a position")?;
-                    return Ok(item.ty());
+                    return Ok(*item);
                 }
                 let params = self.functions.get(name).map(|s| s.params.clone()).unwrap_or_default();
                 let types = args
@@ -647,6 +661,22 @@ mod tests {
     }
 
     #[test]
+    fn nesting_is_checked() {
+        let with = |body: &str| run(&format!(
+            "form Team\n players: [Player]\nend\nform Player\n hp: int\nend\nlf main()\n {body}\nend"
+        ));
+        assert_eq!(with("shift t = Team([])\n put(t.players, Player(1))\n t.players[1].hp = 2"), Ok(()));
+        assert_eq!(with("keep g: [[int]] = [[], [1]]"), Ok(()));
+        assert!(with("keep t = Team([])\n put(t.players, Player(1))").is_err());
+        assert!(with("shift g = [[1]]\n g[1][1] = \"a\"").is_err());
+        assert!(with("shift s = [\"ab\"]\n s[1][1] = \"c\"").is_err());
+        assert!(with("keep g = [[1]]\n each row in g\n  put(row, 2)\n end").is_err());
+        assert!(with("put([1], 2)").is_err());
+        assert!(run("form A\n a: [A]\nend\nlf main()\nend").is_err());
+        assert!(run("form A\n b: B\nend\nform B\n a: [A]\nend\nlf main()\nend").is_err());
+    }
+
+    #[test]
     fn lists_are_checked() {
         let main = |body: &str| run(&format!("lf main()\n {body}\nend"));
         assert_eq!(main("shift x: [int] = []\n put(x, 1)\n x[1] = count(x)\n x = []"), Ok(()));
@@ -655,7 +685,6 @@ mod tests {
         assert!(main("shift x = [1]\n put(x, \"a\")").is_err());
         assert!(main("keep x = [1, \"a\"]").is_err());
         assert!(main("keep x = []").is_err());
-        assert!(main("keep x = [[1]]").is_err());
         assert!(main("pour([1])").is_err());
         assert!(main("pour([1] == [1])").is_err());
         assert!(run("lf put()\nend\nlf main()\nend").is_err());
@@ -692,7 +721,6 @@ mod tests {
         assert!(main("keep p = P(1)\n pour(p.mp)").is_err());
         assert!(main("pour(P(1))").is_err());
         assert!(main("pour(P(1) == P(1))").is_err());
-        assert!(main("keep x = [P(1)]").is_err());
     }
 
     #[test]

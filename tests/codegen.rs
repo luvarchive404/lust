@@ -326,3 +326,33 @@ fn taking_from_outside_the_list_stops_the_program() {
     assert_eq!(output.trim_end(), "lust: no item at that position");
     assert_eq!(code, 1);
 }
+
+#[test]
+fn lists_of_lists() {
+    prints(
+        "grid",
+        "lf main()\n shift row = [1, 2]\n shift g = [row, []]\n row[1] = 9\n keep old = g\n\
+         g[1][2] = 7\n put(g[2], 3)\n put(g, row)\n g[3][1] = 5\n\
+         pour(g[1][1])\n pour(g[1][2])\n pour(g[2][1])\n pour(row[1])\n pour(old[1][2])\n pour(count(old[2]))\n\
+         pour(take(g[1], 1))\n pour(count(g[1]))\n keep gone = take(g, 1)\n pour(gone[1])\n pour(count(g))\n\
+         each r in g\n  put(g[1], 0)\n  pour(count(r))\n end\nend",
+        &["1", "7", "3", "9", "2", "0", "1", "1", "7", "2", "1", "2"],
+    );
+}
+
+#[test]
+fn forms_inside_lists_and_forms() {
+    prints(
+        "nest",
+        "form Team\n name: str\n players: [Player]\nend\n\
+         form Player\n name: str\n bag: [str]\nend\n\
+         lf main()\n shift p = Player(\"Ana\", [])\n shift t = Team(\"A\", [p])\n\
+         put(t.players, Player(\"Bo\", [\"map\"]))\n put(t.players[1].bag, \"key\")\n\
+         keep saved = t\n t.players[2].bag[1] = \"rope\"\n t.players[1].name = \"Cy\"\n\
+         shift q = t.players[1]\n q.name = \"Di\"\n\
+         pour(count(p.bag))\n pour(t.players[1].name)\n pour(t.players[1].bag[1])\n\
+         pour(t.players[2].bag[1])\n pour(saved.players[2].bag[1])\n pour(saved.players[1].name)\n\
+         p.name = \"Ed\"\n t.players[2] = p\n put(p.bag, \"x\")\n pour(count(t.players[2].bag))\nend",
+        &["0", "Cy", "key", "rope", "map", "Ana", "0"],
+    );
+}

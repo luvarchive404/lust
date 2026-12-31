@@ -92,7 +92,7 @@ lf main()
 end
 ```
 
-Positions start at 1. A list holds `int`, `str` or `bool`, and its type is written `[str]`. Every variable has its own list, so changing one never changes another. An empty list needs its type: `shift scores: [int] = []`.
+Positions start at 1. A list can hold anything, even other lists or forms, and its type is written `[str]`. Every variable has its own list, so changing one never changes another. An empty list needs its type: `shift scores: [int] = []`.
 
 ## Forms
 
@@ -112,7 +112,29 @@ lf main()
 end
 ```
 
-Fields are `int`, `str` or `bool`. Every variable has its own form, and only a `shift` one can change. Functions can take and give forms.
+Fields can be any type, including lists and other forms, but a form can't contain itself. Every variable has its own form, and only a `shift` one can change. Functions can take and give forms.
+
+## Nesting
+
+```
+form Player
+    name: str
+    bag: [str]
+end
+
+lf main()
+    shift team = [Player("Ana", [])]
+    put(team, Player("Bo", ["map"]))
+    put(team[1].bag, "key")
+    team[2].name = "Cy"
+    pour(team[1].bag[1])    -- key
+
+    shift grid = [[0, 0], [0, 0]]
+    grid[2][1] = 5
+end
+```
+
+Copies go all the way down, so changing one variable never changes another.
 
 ## Build and run
 
@@ -145,8 +167,6 @@ obsc run
 
 ## Not there yet
 
-- Lists of lists
-- Forms or lists inside a form, and lists of forms
 - Modules
 
 ## Roadmap

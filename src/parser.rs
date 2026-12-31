@@ -80,12 +80,12 @@ impl Parser {
         }
     }
 
-    /// `int`, or `[int]` for a list of them.
+    /// `int`, or `[int]` for a list of them. Lists can nest: `[[int]]`.
     fn type_name(&mut self) -> Result<String> {
         if !self.eat(&TokenKind::LBracket) {
             return self.name();
         }
-        let item = self.name()?;
+        let item = self.type_name()?;
         self.expect(TokenKind::RBracket, "']'")?;
         Ok(format!("[{item}]"))
     }
@@ -207,20 +207,10 @@ impl Parser {
                     return Ok(StmtKind::Expr(expr));
                 }
                 match expr {
-                    Expr::Field { value, field } => match *value {
-                        Expr::Name(name) => {
-                            self.advance(); // '='
-                            Ok(StmtKind::AssignField { name, field, value: self.expr()? })
-                        }
-                        _ => Err(self.error("a new line")),
-                    },
-                    Expr::Index { list, index } => match *list {
-                        Expr::Name(name) => {
-                            self.advance(); // '='
-                            Ok(StmtKind::AssignItem { name, index: *index, value: self.expr()? })
-                        }
-                        _ => Err(self.error("a new line")),
-                    },
+                    target @ (Expr::Field { .. } | Expr::Index { .. }) => {
+                        self.advance(); // '='
+                        Ok(StmtKind::AssignPlace { target, value: self.expr()? })
+                    }
                     _ => Err(self.error("a new line")),
                 }
             }
