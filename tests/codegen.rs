@@ -413,3 +413,39 @@ fn a_hidden_name_cannot_be_used_from_outside() {
     assert!(!built.status.success() && errors.contains("no lf called 'secret'"), "{errors}");
     let _ = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn values_saved_outside_a_pool_survive_it() {
+    prints(
+        "pool_out",
+        "form Item\n name: str\n tags: [str]\nend\n\
+         lf main()\n shift last = \"\"\n shift names: [str] = []\n shift bag = [Item(\"a\", [])]\n shift grid: [[str]] = []\n\
+         each i in 1 to 200\n  pool\n   keep word = \"w\" + text(i)\n   last = word + \"!\"\n   put(names, word)\n\
+           put(bag, Item(word, [word]))\n   bag[1].name = word\n   put(bag[1].tags, word)\n   grid = [[], [word]]\n  end\n end\n\
+         pour(last)\n pour(names[1])\n pour(names[200])\n pour(bag[1].name)\n pour(bag[201].tags[1])\n\
+         pour(bag[1].tags[3])\n pour(grid[2][1])\nend",
+        &["w200!", "w1", "w200", "w200", "w200", "w3", "w200"],
+    );
+}
+
+#[test]
+fn leaving_a_pool_early() {
+    prints(
+        "pool_exit",
+        "lf shout(s: str) -> str\n pool\n  pool\n   give s + \"!\"\n  end\n end\nend\n\
+         lf main()\n shift out = \"\"\n each i in 1 to 100\n  pool\n   keep x = shout(\"hi\")\n\
+           when i < 50\n    continue\n   end\n   pool\n    out = out + \".\"\n    when i == 52\n     out = out + x\n     break\n    end\n   end\n  end\n end\n\
+         pour(out)\n pour(shout(out))\nend",
+        &["...hi!", "...hi!!"],
+    );
+}
+
+#[test]
+fn pools_free_as_they_go() {
+    prints(
+        "pool_free",
+        "lf main()\n shift total = 0\n each i in 1 to 20000\n  pool\n   shift x: [int] = []\n\
+           each j in 1 to 1000\n    put(x, j)\n   end\n   total = total + count(x)\n  end\n end\n pour(total)\nend",
+        &["20000000"],
+    );
+}

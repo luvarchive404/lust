@@ -33,17 +33,22 @@ struct Generator {
     forms: HashMap<String, Vec<(String, Type)>>,
     strings: Vec<String>,
     /// Types that need their own deep copy routine, numbered by position.
-    copies: Vec<Type>,
+    copies: Vec<(Type, bool)>,
     labels: usize,
     // state of the function being generated
     code: String,
-    scopes: Vec<HashMap<String, (usize, Type)>>,
+    scopes: Vec<HashMap<String, (usize, Type, usize)>>,
+    /// One slot per open `pool`, holding the heap that was in use before it.
+    /// A variable's depth is how many were open where it was declared.
+    pools: Vec<usize>,
+    /// What the function being generated gives.
+    giving: Type,
     used: usize,
     most_used: usize,
     most_args: usize,
     exit_label: usize,
     /// Where `continue` and `break` jump, innermost loop last.
-    loops: Vec<(usize, usize)>,
+    loops: Vec<(usize, usize, usize)>,
 }
 
 /// `program` must already have passed `sema::check`.
@@ -72,6 +77,8 @@ pub fn generate(program: &Program) -> String {
         labels: 0,
         code: String::new(),
         scopes: Vec::new(),
+        pools: Vec::new(),
+        giving: Type::Nothing,
         used: 0,
         most_used: 0,
         most_args: 4,
@@ -102,6 +109,8 @@ pub fn generate(program: &Program) -> String {
          extern HeapAlloc:PROC\n\
          extern HeapReAlloc:PROC\n\
          extern HeapFree:PROC\n\
+         extern HeapCreate:PROC\n\
+         extern HeapDestroy:PROC\n\
          extern GetConsoleMode:PROC\n\
          extern ReadConsoleW:PROC\n\
          extern WriteConsoleW:PROC\n\
@@ -111,6 +120,7 @@ pub fn generate(program: &Program) -> String {
          .data\n\
          newline BYTE 10\n\
          random_state QWORD 0\n\
+         current_heap QWORD 0\n\
          {data}\n\
          .code\n\
          {RUNTIME}\n\
@@ -154,11 +164,11 @@ impl Generator {
 
     fn declare(&mut self, name: &str, ty: Type) -> usize {
         let index = self.reserve();
-        self.scopes.last_mut().unwrap().insert(name.to_string(), (index, ty));
+        self.scopes.last_mut().unwrap().insert(name.to_string(), (index, ty, self.pools.len()));
         index
     }
 
-    fn lookup(&self, name: &str) -> (usize, Type) {
+    fn lookup(&self, name: &str) -> (usize, Type, usize) {
         self.scopes
             .iter()
             .rev()
@@ -173,6 +183,7 @@ impl Generator {
         self.most_used = 0;
         self.most_args = 4;
         self.exit_label = self.label();
+        self.giving = self.returns[&function.name];
 
         for (i, param) in function.params.iter().enumerate() {
             let index = self.declare(&param.name, type_of_name(&param.type_name));
@@ -211,7 +222,7 @@ impl Generator {
     }
 
     fn loop_block(&mut self, body: &[Stmt], next: usize, done: usize) {
-        self.loops.push((next, done));
+        self.loops.push((next, done, self.pools.len()));
         self.block(body);
         self.loops.pop();
     }
@@ -234,13 +245,28 @@ impl Generator {
             }
             StmtKind::Assign { name, value } => {
                 self.expr(value);
-                let (index, ty) = self.lookup(name);
-                self.own_copy(ty);
+                let (index, ty, depth) = self.lookup(name);
+                if depth < self.pools.len() {
+                    self.move_out(ty, depth);
+                } else {
+                    self.own_copy(ty);
+                }
                 self.line(&format!("mov {}, rax", slot(index)));
             }
             StmtKind::Give(value) => {
                 if let Some(value) = value {
                     self.expr(value);
+                    if !self.pools.is_empty() {
+                        // Out of every pool this function opened, before they go.
+                        self.move_out(self.giving, 0);
+                        let before = self.used;
+                        let result = self.keep_rax();
+                        self.close_pools(0);
+                        self.line(&format!("mov rax, {}", slot(result)));
+                        self.used = before;
+                    }
+                } else {
+                    self.close_pools(0);
                 }
                 self.line(&format!("jmp L{}", self.exit_label));
             }
@@ -297,7 +323,13 @@ impl Generator {
             StmtKind::AssignPlace { target, value } => {
                 let before = self.used;
                 let ty = self.expr(value);
-                self.copy_if_shared(value, ty);
+                let depth = self.depth_of(target);
+                if depth < self.pools.len() {
+                    let wanted = self.type_at(target);
+                    self.move_out(wanted, depth);
+                } else {
+                    self.copy_if_shared(value, ty);
+                }
                 let item = self.keep_rax();
                 self.address(target);
                 self.line(&format!("mov r10, {}", slot(item)));
@@ -333,12 +365,25 @@ impl Generator {
                 self.scopes.pop();
             }
             StmtKind::Break => {
-                let (_, done) = *self.loops.last().expect("checked by sema");
+                let (_, done, open) = *self.loops.last().expect("checked by sema");
+                self.close_pools(open);
                 self.line(&format!("jmp L{done}"));
             }
             StmtKind::Continue => {
-                let (next, _) = *self.loops.last().expect("checked by sema");
+                let (next, _, open) = *self.loops.last().expect("checked by sema");
+                self.close_pools(open);
                 self.line(&format!("jmp L{next}"));
+            }
+            StmtKind::Pool(body) => {
+                let before = self.used;
+                self.line("mov rax, current_heap");
+                let outer = self.keep_rax();
+                self.line("call lust_pool_open");
+                self.pools.push(outer);
+                self.block(body);
+                self.close_pools(self.pools.len() - 1);
+                self.pools.pop();
+                self.used = before;
             }
             StmtKind::Expr(expr) => {
                 self.expr(expr);
@@ -366,9 +411,63 @@ impl Generator {
     /// along with every list and form inside it.
     fn own_copy(&mut self, ty: Type) {
         if matches!(ty, Type::List(_) | Type::Form(_)) {
-            self.line("mov rcx, rax");
-            let routine = self.copier(ty);
-            self.line(&format!("call {routine}"));
+            self.copy_rax(ty, false);
+        }
+    }
+
+    fn copy_rax(&mut self, ty: Type, strings: bool) {
+        self.line("mov rcx, rax");
+        let routine = self.copier(ty, strings);
+        self.line(&format!("call {routine}"));
+    }
+
+    /// Copies the value in rax, text and all, into memory that lasts as long
+    /// as a variable declared `depth` pools deep.
+    fn move_out(&mut self, ty: Type, depth: usize) {
+        if !matches!(ty, Type::Str | Type::List(_) | Type::Form(_)) {
+            return;
+        }
+        let before = self.used;
+        let value = self.keep_rax();
+        self.line("mov rax, current_heap");
+        let inside = self.keep_rax();
+        self.line(&format!("mov rax, {}", slot(self.pools[depth])));
+        self.line("mov current_heap, rax");
+        self.line(&format!("mov rax, {}", slot(value)));
+        self.copy_rax(ty, true);
+        self.line(&format!("mov r10, {}", slot(inside)));
+        self.line("mov current_heap, r10");
+        self.used = before;
+    }
+
+    /// Frees the pools opened after the first `keep` of them, newest first.
+    fn close_pools(&mut self, keep: usize) {
+        for i in (keep..self.pools.len()).rev() {
+            self.line(&format!("mov rcx, {}", slot(self.pools[i])));
+            self.line("call lust_pool_close");
+        }
+    }
+
+    /// The depth of the variable a place like `team[1].hp` starts at.
+    fn depth_of(&self, place: &Expr) -> usize {
+        match place {
+            Expr::Name(name) => self.lookup(name).2,
+            Expr::Index { list, .. } => self.depth_of(list),
+            Expr::Field { value, .. } => self.depth_of(value),
+            _ => unreachable!("checked by sema"),
+        }
+    }
+
+    /// The type of a place, without generating any code.
+    fn type_at(&self, place: &Expr) -> Type {
+        match place {
+            Expr::Name(name) => self.lookup(name).1,
+            Expr::Index { list, .. } => {
+                let Type::List(item) = self.type_at(list) else { unreachable!("checked by sema") };
+                *item
+            }
+            Expr::Field { value, field } => self.field(self.type_at(value), field).1,
+            _ => unreachable!("checked by sema"),
         }
     }
 
@@ -379,10 +478,13 @@ impl Generator {
         }
     }
 
-    /// The lists and forms stored directly inside `ty`, as (position, type).
-    /// A list's items all share one type, so it has no positions.
-    fn inner(&self, ty: Type) -> Vec<(Option<usize>, Type)> {
-        let nested = |ty: &Type| matches!(ty, Type::List(_) | Type::Form(_));
+    /// What has to be copied too inside a `ty`, as (position, type). That is
+    /// lists and forms, and text when `strings` is set. A list's items all
+    /// share one type, so it has no positions.
+    fn inner(&self, ty: Type, strings: bool) -> Vec<(Option<usize>, Type)> {
+        let nested = |ty: &Type| {
+            matches!(ty, Type::List(_) | Type::Form(_)) || (strings && *ty == Type::Str)
+        };
         match ty {
             Type::List(item) if nested(item) => vec![(None, *item)],
             Type::Form(form) => self.forms[form]
@@ -396,12 +498,16 @@ impl Generator {
     }
 
     /// The routine that copies a `ty`.
-    fn copier(&mut self, ty: Type) -> String {
-        if self.inner(ty).is_empty() {
+    fn copier(&mut self, ty: Type, strings: bool) -> String {
+        if ty == Type::Str {
+            return "lust_str_copy".to_string();
+        }
+        if self.inner(ty, strings).is_empty() {
             return "lust_list_copy".to_string();
         }
-        let index = self.copies.iter().position(|&other| other == ty).unwrap_or_else(|| {
-            self.copies.push(ty);
+        let wanted = (ty, strings);
+        let index = self.copies.iter().position(|&other| other == wanted).unwrap_or_else(|| {
+            self.copies.push(wanted);
             self.copies.len() - 1
         });
         format!("copy_{index}")
@@ -414,8 +520,9 @@ impl Generator {
         // Writing one routine can ask for more, so the list grows as we go.
         while index < self.copies.len() {
             self.code.clear();
-            for (position, ty) in self.inner(self.copies[index]) {
-                let routine = self.copier(ty);
+            let (outer, strings) = self.copies[index];
+            for (position, ty) in self.inner(outer, strings) {
+                let routine = self.copier(ty, strings);
                 match position {
                     Some(position) => {
                         let offset = 8 * position;
@@ -541,7 +648,7 @@ impl Generator {
                 Type::Str
             }
             Expr::Name(name) => {
-                let (index, ty) = self.lookup(name);
+                let (index, ty, _) = self.lookup(name);
                 self.line(&format!("mov rax, {}", slot(index)));
                 ty
             }
@@ -653,7 +760,13 @@ impl Generator {
         if name == "put" {
             // The new item first, in case working it out changes the list.
             let ty = self.expr(&args[1]);
-            self.copy_if_shared(&args[1], ty);
+            let depth = self.depth_of(&args[0]);
+            if depth < self.pools.len() {
+                let Type::List(item) = self.type_at(&args[0]) else { unreachable!("checked by sema") };
+                self.move_out(*item, depth);
+            } else {
+                self.copy_if_shared(&args[1], ty);
+            }
             let item = self.keep_rax();
             self.expr(&args[0]);
             self.line("mov rcx, rax");
@@ -741,6 +854,8 @@ impl Generator {
 /// The tiny runtime every program carries. It only uses kernel32.
 const RUNTIME: &str = r#"lust_start PROC
     sub rsp, 40
+    call GetProcessHeap
+    mov current_heap, rax
     call lf_main
     xor ecx, ecx
     call ExitProcess
@@ -1164,7 +1279,7 @@ lust_list_new PROC
     jae list_new_sized
     mov rsi, 4
 list_new_sized:
-    mov ecx, 24
+    mov ecx, 32
     call lust_alloc
     mov rbx, rax
     lea rcx, [rsi*8]
@@ -1172,6 +1287,8 @@ list_new_sized:
     mov QWORD PTR [rbx], 0
     mov [rbx+8], rsi
     mov [rbx+16], rax
+    mov rax, current_heap
+    mov [rbx+24], rax
     mov rax, rbx
     add rsp, 40
     pop rsi
@@ -1190,8 +1307,7 @@ lust_list_put PROC
     cmp rax, [rbx+8]
     jb list_put_store
     shl QWORD PTR [rbx+8], 1
-    call GetProcessHeap
-    mov rcx, rax
+    mov rcx, [rbx+24]
     xor edx, edx
     mov r8, [rbx+16]
     mov r9, [rbx+8]
@@ -1264,11 +1380,55 @@ lust_list_copy PROC
 lust_list_copy ENDP
 
 ; rcx = size, gives a new block. Windows frees them all when the program ends.
+lust_pool_open PROC
+    sub rsp, 40
+    xor ecx, ecx
+    xor edx, edx
+    xor r8d, r8d
+    call HeapCreate
+    test rax, rax
+    jz lust_no_memory
+    mov current_heap, rax
+    add rsp, 40
+    ret
+lust_pool_open ENDP
+
+; rcx = the heap to go back to, everything in the current one is freed
+lust_pool_close PROC
+    push rbx
+    sub rsp, 32
+    mov rbx, rcx
+    mov rcx, current_heap
+    call HeapDestroy
+    mov current_heap, rbx
+    add rsp, 32
+    pop rbx
+    ret
+lust_pool_close ENDP
+
+; rcx = string, gives a copy
+lust_str_copy PROC
+    push rsi
+    push rdi
+    sub rsp, 40
+    mov rsi, rcx
+    mov rcx, [rsi]
+    add rcx, 8
+    call lust_alloc
+    mov rdi, rax
+    mov rcx, [rsi]
+    add rcx, 8
+    rep movsb
+    add rsp, 40
+    pop rdi
+    pop rsi
+    ret
+lust_str_copy ENDP
+
 lust_alloc PROC
     sub rsp, 40
     mov [rsp+32], rcx
-    call GetProcessHeap
-    mov rcx, rax
+    mov rcx, current_heap
     xor edx, edx
     mov r8, [rsp+32]
     call HeapAlloc
@@ -1361,8 +1521,7 @@ consume_got:
     cmp rsi, rdi
     jb consume_store
     add rdi, rdi
-    call GetProcessHeap
-    mov rcx, rax
+    mov rcx, current_heap
     xor edx, edx
     mov r8, rbx
     lea r9, [rdi+16]

@@ -106,6 +106,7 @@ impl Names {
                     self.expr(list);
                     self.block(body);
                 }
+                StmtKind::Pool(body) => self.block(body),
                 StmtKind::Expr(expr) => self.expr(expr),
             }
         }

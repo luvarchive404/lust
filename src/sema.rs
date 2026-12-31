@@ -221,6 +221,7 @@ fn always_gives(body: &[Stmt]) -> bool {
         StmtKind::When { branches, otherwise } => {
             branches.iter().all(|b| always_gives(&b.body)) && always_gives(otherwise)
         }
+        StmtKind::Pool(body) => always_gives(body),
         _ => false,
     })
 }
@@ -359,6 +360,7 @@ impl Checker {
                 Err("'continue' only works inside a loop".to_string())
             }
             StmtKind::Break | StmtKind::Continue => Ok(()),
+            StmtKind::Pool(body) => self.block(body),
             StmtKind::Expr(expr) => self.expr(expr).map(|_| ()),
         }
     }

@@ -181,6 +181,13 @@ impl Parser {
                 Ok(StmtKind::Continue)
             }
             TokenKind::When => self.when(),
+            TokenKind::Pool => {
+                self.advance();
+                self.line_end()?;
+                let body = self.block()?;
+                self.expect(TokenKind::End, "'end'")?;
+                Ok(StmtKind::Pool(body))
+            }
             TokenKind::While => {
                 self.advance();
                 let condition = self.expr()?;

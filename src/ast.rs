@@ -56,6 +56,8 @@ pub enum StmtKind {
     While { condition: Expr, body: Vec<Stmt> },
     Each { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
     EachItem { name: String, list: Expr, body: Vec<Stmt> },
+    /// `pool ... end`, everything made inside is freed at `end`.
+    Pool(Vec<Stmt>),
     Expr(Expr),
 }
 

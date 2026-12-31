@@ -164,6 +164,27 @@ hide lf helper() -> int
 end
 ```
 
+## Pools
+
+Everything made inside a `pool` is freed at its `end`.
+
+```
+lf main()
+    shift names: [str] = []
+
+    each i in 1 to 3
+        pool
+            keep line = consume()
+            put(names, line)    -- saved outside, so it is copied out
+        end                     -- everything else is gone
+    end
+
+    pour(count(names))
+end
+```
+
+Anything saved to a variable from outside the pool, or given back with `give`, is copied out first, so it is safe to use afterwards. Without a `pool`, memory is freed when the program ends.
+
 ## Build and run
 
 You need Windows (x86-64), [Rust](https://rustup.rs), and Visual Studio or its Build Tools with the C++ workload.
@@ -209,7 +230,7 @@ obsc run
 - [x] String joining, input and text to number
 - [x] Lists
 - [x] Forms (structs)
-- [ ] `pools` memory model
+- [x] `pools` memory model (first version)
 - [ ] Language specification v0.1
 - [ ] `drops` (packages), much later
 
