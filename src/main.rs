@@ -1,6 +1,7 @@
 mod ast;
 mod codegen;
 mod lexer;
+mod modules;
 mod parser;
 mod sema;
 mod toolchain;
@@ -14,36 +15,22 @@ fn main() {
         process::exit(1);
     };
 
-    let source = match fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) => {
-            eprintln!("error: could not read {path}: {error}");
+    let (program, files) = match modules::load(Path::new(&path)) {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            eprintln!("{message}");
             process::exit(1);
         }
     };
 
-    // Some editors start a UTF-8 file with an invisible mark.
-    let tokens = match lexer::lex(source.trim_start_matches('\u{feff}')) {
-        Ok(tokens) => tokens,
+    match sema::check(&program) {
+        Ok(()) => build(Path::new(&path), &codegen::generate(&program)),
         Err(error) => {
-            eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
-            process::exit(1);
-        }
-    };
-
-    match parser::parse(tokens) {
-        Ok(program) => match sema::check(&program) {
-            Ok(()) => build(Path::new(&path), &codegen::generate(&program)),
-            Err(error) => {
-                match error.line {
-                    Some(line) => eprintln!("{path}:{line}: error: {}", error.message),
-                    None => eprintln!("{path}: error: {}", error.message),
-                }
-                process::exit(1);
+            let file = &files[error.file];
+            match error.line {
+                Some(line) => eprintln!("{file}:{line}: error: {}", error.message),
+                None => eprintln!("{file}: error: {}", error.message),
             }
-        },
-        Err(error) => {
-            eprintln!("{path}:{}:{}: error: {}", error.line, error.col, error.message);
             process::exit(1);
         }
     }

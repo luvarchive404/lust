@@ -136,6 +136,28 @@ end
 
 Copies go all the way down, so changing one variable never changes another.
 
+## Modules
+
+Split a program across files. `use maths` brings in everything from `maths.lust`, which sits in the same folder as the file you build.
+
+```
+-- maths.lust
+lf double(n: int) -> int
+    give n * 2
+end
+```
+
+```
+-- main.lust
+use maths
+
+lf main()
+    pour(double(21))    -- 42
+end
+```
+
+All files share one set of names, so two functions or forms can't be called the same thing.
+
 ## Build and run
 
 You need Windows (x86-64), [Rust](https://rustup.rs), and Visual Studio or its Build Tools with the C++ workload.
@@ -167,7 +189,7 @@ obsc run
 
 ## Not there yet
 
-- Modules
+- Subfolders for modules, and private functions
 
 ## Roadmap
 

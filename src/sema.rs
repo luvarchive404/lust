@@ -50,11 +50,14 @@ struct Variable {
 pub struct SemaError {
     pub message: String,
     pub line: Option<usize>,
+    /// Which file the line is in.
+    pub file: usize,
 }
 
 struct Checker {
     /// Line being checked, used to place an error.
     line: Option<usize>,
+    file: usize,
     functions: HashMap<String, Signature>,
     forms: HashMap<&'static str, Vec<(String, Type)>>,
     scopes: Vec<HashMap<String, Variable>>,
@@ -66,6 +69,7 @@ struct Checker {
 pub fn check(program: &Program) -> Result<(), SemaError> {
     let mut checker = Checker {
         line: None,
+        file: 0,
         functions: HashMap::new(),
         forms: HashMap::new(),
         scopes: Vec::new(),
@@ -74,7 +78,7 @@ pub fn check(program: &Program) -> Result<(), SemaError> {
     };
     checker
         .program(program)
-        .map_err(|message| SemaError { message, line: checker.line })
+        .map_err(|message| SemaError { message, line: checker.line, file: checker.file })
 }
 
 impl Checker {
@@ -149,14 +153,17 @@ impl Checker {
 
     fn program(&mut self, program: &Program) -> Result<(), String> {
         for form in &program.forms {
+            self.file = form.file;
             self.line = Some(form.line);
             self.name_form(form)?;
         }
         for form in &program.forms {
+            self.file = form.file;
             self.line = Some(form.line);
             self.add_fields(form)?;
         }
         for form in &program.forms {
+            self.file = form.file;
             self.line = Some(form.line);
             let name = form.name.as_str();
             let mut seen = HashSet::new();
@@ -167,6 +174,7 @@ impl Checker {
         let program = &program.functions;
         // Collect signatures first, so functions can be called before they are written.
         for function in program {
+            self.file = function.file;
             self.line = Some(function.line);
             let name = &function.name;
             let params = function
@@ -189,7 +197,9 @@ impl Checker {
             }
         }
 
-        self.line = program.iter().find(|f| f.name == "main").map(|f| f.line);
+        let main = program.iter().find(|f| f.name == "main");
+        self.file = main.map_or(0, |f| f.file);
+        self.line = main.map(|f| f.line);
         match self.functions.get("main") {
             Some(main) if main.params.is_empty() && main.returns == Type::Nothing => {}
             Some(_) => return Err("'main' takes nothing and gives nothing".to_string()),
@@ -225,6 +235,7 @@ fn expect(wanted: Type, found: Type, what: &str) -> Result<(), String> {
 
 impl Checker {
     fn function(&mut self, function: &Function) -> Result<(), String> {
+        self.file = function.file;
         self.line = Some(function.line);
         self.returns = self.functions[&function.name].returns;
         self.scopes = vec![HashMap::new()];
@@ -236,6 +247,7 @@ impl Checker {
             self.statement(statement)?;
         }
         if self.returns != Type::Nothing && !always_gives(&function.body) {
+            self.file = function.file;
             self.line = Some(function.line);
             return Err(format!("not every path gives a {}", self.returns.name()));
         }

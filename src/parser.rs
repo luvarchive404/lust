@@ -13,18 +13,23 @@ type Result<T> = std::result::Result<T, ParseError>;
 /// `tokens` must come from `lex`, so it always ends with `Eof`.
 pub fn parse(tokens: Vec<Token>) -> Result<Program> {
     let mut parser = Parser { tokens, pos: 0 };
+    let mut uses = Vec::new();
     let mut forms = Vec::new();
     let mut functions = Vec::new();
     parser.eat(&TokenKind::Newline);
     while *parser.peek() != TokenKind::Eof {
-        if *parser.peek() == TokenKind::Form {
+        if *parser.peek() == TokenKind::Use {
+            let line = parser.line();
+            parser.advance();
+            uses.push((parser.name()?, line));
+        } else if *parser.peek() == TokenKind::Form {
             forms.push(parser.form()?);
         } else {
             functions.push(parser.function()?);
         }
         parser.line_end()?;
     }
-    Ok(Program { forms, functions })
+    Ok(Program { uses, forms, functions })
 }
 
 struct Parser {
@@ -111,7 +116,7 @@ impl Parser {
             fields.push(Param { name, type_name });
             self.line_end()?;
         }
-        Ok(Form { line, name, fields })
+        Ok(Form { file: 0, line, name, fields })
     }
 
     fn function(&mut self) -> Result<Function> {
@@ -134,7 +139,7 @@ impl Parser {
         self.line_end()?;
         let body = self.block()?;
         self.expect(TokenKind::End, "'end'")?;
-        Ok(Function { line, name, params, return_type, body })
+        Ok(Function { file: 0, line, name, params, return_type, body })
     }
 
     fn block(&mut self) -> Result<Vec<Stmt>> {

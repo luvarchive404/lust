@@ -1,5 +1,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    /// `use name` lines, with the line each is on.
+    pub uses: Vec<(String, usize)>,
     pub forms: Vec<Form>,
     pub functions: Vec<Function>,
 }
@@ -7,6 +9,8 @@ pub struct Program {
 /// `form Name`, then one `field: type` per line, then `end`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
+    /// Which file it came from: 0 is the one being built.
+    pub file: usize,
     pub line: usize,
     pub name: String,
     pub fields: Vec<Param>,
@@ -14,6 +18,8 @@ pub struct Form {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    /// Which file it came from: 0 is the one being built.
+    pub file: usize,
     pub line: usize,
     pub name: String,
     pub params: Vec<Param>,

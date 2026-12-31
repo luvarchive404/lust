@@ -356,3 +356,38 @@ fn forms_inside_lists_and_forms() {
         &["0", "Cy", "key", "rope", "map", "Ana", "0"],
     );
 }
+
+/// Puts a module next to where `run(name, ..)` writes its program.
+fn module(name: &str, file: &str, source: &str) {
+    let folder = env::temp_dir().join(format!("lust-test-{}-{name}", process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(file), source).unwrap();
+}
+
+#[test]
+fn modules_share_functions_and_forms() {
+    module("modules", "player.lust", "use maths\nform Player\n hp: int\nend\n\
+        lf hurt(p: Player) -> Player\n shift q = p\n q.hp = minus(q.hp, 10)\n give q\nend\n");
+    module("modules", "maths.lust", "use player\nlf minus(a: int, b: int) -> int\n give a - b\nend\n");
+    prints(
+        "modules",
+        "use player\nuse maths\nlf main()\n keep p = hurt(Player(100))\n pour(p.hp)\n pour(minus(5, 3))\nend",
+        &["90", "2"],
+    );
+}
+
+#[test]
+fn module_mistakes_name_the_right_file() {
+    module("mistake", "broken.lust", "lf oops()\n pour(nope)\nend\n");
+    let folder = env::temp_dir().join(format!("lust-test-{}-mistake", process::id()));
+    for (source, expected) in [
+        ("use broken\nlf main()\nend", "broken.lust:2: error:"),
+        ("use ghost\nlf main()\nend", "can't use 'ghost'"),
+    ] {
+        fs::write(folder.join("test.lust"), source).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_lust")).arg(folder.join("test.lust")).output().unwrap();
+        let errors = String::from_utf8_lossy(&built.stderr);
+        assert!(!built.status.success() && errors.contains(expected), "{errors}");
+    }
+    let _ = fs::remove_dir_all(&folder);
+}
