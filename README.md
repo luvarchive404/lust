@@ -229,7 +229,7 @@ obsc run
 - [x] Lists
 - [x] Forms (structs)
 - [x] `pools` memory model (first version)
-- [ ] Language specification v0.1
+- [x] [Language specification v0.1](SPEC.md)
 - [ ] Core features: `float`, more math, enums and matching, maps, error handling
 - [ ] Calling C and Windows libraries, files, passing functions around
 - [ ] First window and 2D games
