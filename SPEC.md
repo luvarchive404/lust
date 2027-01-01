@@ -1,7 +1,5 @@
 # Lust Language Specification v0.1
 
-*Simple to write. Powerful to use. Elegant by design.*
-
 **Part 1** describes what the compiler does today. **Part 2** is the design for what comes next and does **not** work yet.
 
 ## Design rules
