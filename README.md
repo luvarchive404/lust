@@ -230,7 +230,15 @@ obsc run
 - [x] Forms (structs)
 - [x] `pools` memory model (first version)
 - [ ] Language specification v0.1
-- [ ] `drops` (packages), much later
+- [ ] Core features: `float`, more math, enums and matching, maps, error handling
+- [ ] Calling C and Windows libraries, files, passing functions around
+- [ ] First window and 2D games
+- [ ] Better memory, faster code, better error messages
+- [ ] UI library for apps
+- [ ] 3D games
+- [ ] `drops` (packages), editor support, docs and installer
+
+The roadmap is a direction, not a promise, and may change.
 
 ## Contributing
 
